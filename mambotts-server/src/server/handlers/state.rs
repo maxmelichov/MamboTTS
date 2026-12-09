@@ -70,6 +70,7 @@ pub async fn voices(State(server): State<SharedServer>) -> Response {
     Json(VoicesResponse {
         runtime: "blue".into(),
         voices,
+        items: info.voice_items.clone(),
     })
     .into_response()
 }

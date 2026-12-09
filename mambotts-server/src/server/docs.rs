@@ -5,13 +5,14 @@ use super::{
     dto::{
         CancelBody, CancelResponse, DiacritizeBody, DiacritizeResponse, HealthResponse,
         LanguagesResponse, LoadBody, LoadResponse, ModelsResponse, PhonemeInventoryResponse,
-        PhonemizeBody, PhonemizeResponse, SpeechBody, StatusResponse, VoicesResponse,
+        PhonemizeBody, PhonemizeResponse, RenameVoiceBody, SpeechBody, StatusResponse,
+        VoicesResponse,
     },
     errors::{ErrorBody, ErrorDetail},
     handlers,
     sources::{HebrewG2pPolicy, HebrewG2pSource, ModelSource, ModelSourceFile, ModelSourcesResponse},
 };
-use crate::runtime::Language;
+use crate::runtime::{Language, VoiceItem};
 
 #[derive(OpenApi)]
 #[openapi(
@@ -19,7 +20,8 @@ use crate::runtime::Language;
         title = "MamboTTS API",
         description = "Local BlueV3 text-to-speech HTTP API served by mambotts-server. \
                        Speaks Hebrew, English, Spanish, German, Italian and Russian \
-                       (he, en, es, de, it, ru) in fixed voices; no voice cloning."
+                       (he, en, es, de, it, ru) in the bundle's voices or in voices \
+                       cloned from a recording (POST /v1/voices/clone)."
     ),
     paths(
         handlers::state::health,
@@ -31,6 +33,9 @@ use crate::runtime::Language;
         handlers::state::model_unload,
         handlers::state::languages,
         handlers::state::voices,
+        handlers::voices::clone_voice,
+        handlers::voices::rename_voice,
+        handlers::voices::delete_voice,
         handlers::speech::speech,
         handlers::speech::cancel_speech,
         handlers::speech::phonemize,
@@ -44,6 +49,8 @@ use crate::runtime::Language;
         ModelsResponse,
         LanguagesResponse,
         VoicesResponse,
+        VoiceItem,
+        RenameVoiceBody,
         StatusResponse,
         LoadResponse,
         LoadBody,

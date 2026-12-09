@@ -16,7 +16,7 @@ use super::super::{
     errors::write_error,
     state::{Cancelled, EngineError, SharedServer},
 };
-use crate::runtime::language_code_alias;
+use crate::runtime::{SpokenChunk, language_code_alias};
 
 /// Identifies a streamed generation so a client can cancel it by id through
 /// `POST /v1/audio/speech/cancel`.
@@ -67,10 +67,14 @@ pub async fn phonemize(
     };
     let PhonemizeBody { input, .. } = body;
     match server
-        .with_engine(move |ctx| ctx.phonemize(&input, &language))
+        .with_engine(move |ctx| ctx.phonemize_chunks(&input, &language))
         .await
     {
-        Ok(phonemes) => Json(PhonemizeResponse { phonemes }).into_response(),
+        Ok(chunks) => Json(PhonemizeResponse {
+            phonemes: chunks.join("\n\n"),
+            chunks,
+        })
+        .into_response(),
         Err(err) => engine_error(err),
     }
 }
@@ -209,7 +213,7 @@ pub async fn speech(
                 &language,
                 speed,
                 steps,
-                &mut |_, _| cancel.check(),
+                &mut |_, _, _| cancel.check(),
             )?;
             mambotts_audio::encode(&audio, sample_rate, format)
         })
@@ -290,8 +294,11 @@ fn generation_not_found() -> Response {
 
 /// Stream self-contained WAV chunks using a small binary frame protocol:
 /// `[kind: u8][payload length: u32 big endian][payload]`, where kind `1` is a
-/// playable chunk, `2` is the complete normalized WAV, and `3` is UTF-8 error
-/// text. The desktop client consumes this protocol and emits each chunk to the
+/// playable chunk, `2` is the complete normalized WAV (`4` a slice of it
+/// before the last), `3` is UTF-8 error text, and `5` (only with
+/// `chunk_info`) is JSON describing the audio chunk that follows it, and `6`
+/// (only with `niqqud`, Hebrew text) is JSON `{"niqqud": ...}`, the pointed
+/// text of the input, sent after the last chunk. The desktop client consumes this protocol and emits each chunk to the
 /// webview immediately.
 ///
 /// The generation stops at the next chunk boundary when it is cancelled
@@ -308,6 +315,8 @@ fn streaming_wav_response(server: SharedServer, body: SpeechBody) -> Response {
     let voice = body.voice.clone();
     let speed = resolve_speed(body.speed);
     let steps = resolve_steps(body.steps);
+    let chunk_info = body.chunk_info;
+    let niqqud = body.niqqud;
     let generation = server.begin_generation();
     let generation_id = generation.id();
     let cancel = generation.cancel_flag();
@@ -324,7 +333,8 @@ fn streaming_wav_response(server: SharedServer, body: SpeechBody) -> Response {
                 // It may have been cancelled while it waited for the engine.
                 cancel.check()?;
                 let sample_rate = ctx.sample_rate();
-                let mut send_chunk = |samples: &[f32], sample_rate: u32| -> anyhow::Result<()> {
+                let mut index = 0usize;
+                let mut send_chunk = |samples: &[f32], sample_rate: u32, spoken: &SpokenChunk| -> anyhow::Result<()> {
                     cancel.check()?;
                     // Text chunking can end with a separator-only segment. Do not send
                     // an empty WAV frame to clients, because it can interrupt queued
@@ -332,6 +342,21 @@ fn streaming_wav_response(server: SharedServer, body: SpeechBody) -> Response {
                     if samples.is_empty() {
                         return Ok(());
                     }
+                    if chunk_info {
+                        // What the chunk was, just before its audio, so a
+                        // client can show the IPA that is being heard.
+                        let info = serde_json::json!({
+                            "index": index,
+                            "phonemes": spoken.phonemes,
+                            "language": spoken.language,
+                            "duration": spoken.duration,
+                            "samples": spoken.samples,
+                            "sample_rate": sample_rate,
+                        });
+                        tx.blocking_send(Ok(frame(5, serde_json::to_vec(&info)?)))
+                            .map_err(|_| anyhow::Error::from(Cancelled))?;
+                    }
+                    index += 1;
                     let wav = wav_bytes(samples, sample_rate)?;
                     // A closed channel means the client is gone.
                     tx.blocking_send(Ok(frame(1, wav)))
@@ -358,6 +383,15 @@ fn streaming_wav_response(server: SharedServer, body: SpeechBody) -> Response {
                     )
                 }?;
                 cancel.check()?;
+                if niqqud && !body.input_is_phonemes && body.input.chars().any(is_hebrew_letter) {
+                    // The niqqud of what was just spoken, with the take, so a
+                    // client shows it beside the IPA without asking again.
+                    // After the audio, so it never delays the first chunk.
+                    let text = ctx.diacritize(&body.input, true)?;
+                    let info = serde_json::json!({ "niqqud": text });
+                    tx.blocking_send(Ok(frame(6, serde_json::to_vec(&info)?)))
+                        .map_err(|_| anyhow::Error::from(Cancelled))?;
+                }
                 // The final frame is retained for download/save. It does not
                 // delay playback because every chunk was already sent above.
                 send_final_wav(&tx, wav_bytes(&audio, sample_rate)?);
@@ -509,4 +543,9 @@ mod tests {
         assert_eq!(resolve_speed(0.1), 0.5);
         assert_eq!(resolve_speed(9.0), 2.0);
     }
+}
+
+/// A letter of the Hebrew alphabet (U+05D0..U+05EA).
+fn is_hebrew_letter(c: char) -> bool {
+    matches!(c, '\u{05d0}'..='\u{05ea}')
 }

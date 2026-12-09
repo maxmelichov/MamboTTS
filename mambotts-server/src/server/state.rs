@@ -10,7 +10,7 @@ use std::{
 use anyhow::Result;
 use tokio::sync::Mutex;
 
-use crate::runtime::{BlueRuntime, Language, Runtime, RuntimeParams};
+use crate::runtime::{BlueRuntime, Language, Runtime, RuntimeParams, VoiceItem};
 
 pub type SharedServer = Arc<Server>;
 
@@ -47,6 +47,8 @@ pub(crate) struct ModelInfo {
     pub(crate) codec_path: String,
     pub(crate) languages: Vec<Language>,
     pub(crate) voices: Option<Vec<String>>,
+    /// The voices with their names, cloned ones included.
+    pub(crate) voice_items: Vec<VoiceItem>,
     pub(crate) phonemes: Vec<char>,
 }
 
@@ -89,6 +91,15 @@ impl ModelInfo {
         }
         let name = mambotts_registry::blue_voice_name(voice);
         if voices.iter().any(|known| known == name) {
+            return Ok(());
+        }
+        // A cloned voice also answers to its name, in any letter case.
+        let trimmed = voice.trim();
+        if self
+            .voice_items
+            .iter()
+            .any(|item| item.custom && (item.id == trimmed || item.name.eq_ignore_ascii_case(trimmed)))
+        {
             return Ok(());
         }
         Err(format!(
@@ -153,6 +164,7 @@ impl Server {
             renikud_path,
             speaker,
             target_speaker,
+            voices_dir,
         } = &params.params;
         if self
             .info()
@@ -160,6 +172,8 @@ impl Server {
             && let Some(ctx) = engine.as_mut()
         {
             ctx.set_speakers(*speaker, *target_speaker);
+            ctx.set_custom_voices_dir(voices_dir.clone())?;
+            self.refresh_voices(ctx.as_ref());
             return Ok(());
         }
         let (ctx, model_path, renikud_path) = tokio::task::spawn_blocking(move || {
@@ -169,12 +183,14 @@ impl Server {
                     renikud_path,
                     speaker,
                     target_speaker,
+                    voices_dir,
                 } => (
                     Box::new(BlueRuntime::load(
                         model_dir.clone(),
                         renikud_path.clone(),
                         speaker,
                         target_speaker,
+                        voices_dir,
                     )?),
                     model_dir,
                     renikud_path,
@@ -195,10 +211,34 @@ impl Server {
             codec_path: renikud_path.display().to_string(),
             languages: ctx.languages().to_vec(),
             voices: ctx.voices(),
+            voice_items: ctx.voice_items(),
             phonemes: ctx.supported_phonemes(),
         });
         *engine = Some(ctx);
         Ok(())
+    }
+
+    /// Copy the engine's voice list into the snapshot after it changed.
+    fn refresh_voices(&self, ctx: &dyn Runtime) {
+        let mut info = self.info.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        info.voices = ctx.voices();
+        info.voice_items = ctx.voice_items();
+    }
+
+    /// Engine work that changes the voice list (cloning, renaming,
+    /// deleting), with the snapshot brought up to date after it.
+    pub(crate) async fn with_voices<T, F>(self: &Arc<Self>, work: F) -> Result<T, EngineError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut dyn Runtime) -> Result<T> + Send + 'static,
+    {
+        let server = self.clone();
+        self.with_engine(move |ctx| {
+            let result = work(ctx);
+            server.refresh_voices(ctx);
+            result
+        })
+        .await
     }
 
     pub(crate) async fn unload_model(&self) {

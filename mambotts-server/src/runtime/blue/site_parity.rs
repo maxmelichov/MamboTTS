@@ -47,7 +47,7 @@ fn site_parity_dump() {
     let filter = std::env::var("MAMBOTTS_PARITY_FILTER").unwrap_or_default();
 
     // What the desktop's load_model sends: speakers 0 and 0.
-    let mut runtime = BlueRuntime::load(model_dir, renikud.clone(), 0, 0).unwrap();
+    let mut runtime = BlueRuntime::load(model_dir, renikud.clone(), 0, 0, None).unwrap();
     let mut results = Vec::new();
     for case in &cases {
         let id = case["id"].as_str().unwrap();
@@ -63,7 +63,7 @@ fn site_parity_dump() {
         // the case's steps if it sets them.
         let mut streamed = Vec::new();
         let audio = runtime
-            .synthesize_streaming(text, None, lang, 0.0, steps, &mut |chunk, _| {
+            .synthesize_streaming(text, None, lang, 0.0, steps, &mut |chunk, _, _| {
                 streamed.push(chunk.len());
                 Ok(())
             })
