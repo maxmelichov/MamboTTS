@@ -16,13 +16,17 @@ use tauri::{Manager, State};
 
 use crate::analytics;
 
-pub use dto::{LoadModelRequest, PhonemizeRequest, RunnerInfo, SpeechRequest, SpeechResult};
+pub use dto::{
+    CloneVoiceRequest, LoadModelRequest, PhonemizeRequest, RunnerInfo, SpeechRequest, SpeechResult,
+    VoiceItem,
+};
 pub use process::RunnerState;
 
 use binary::resolve_runner_binary;
 use client::{
-    cancel_synthesis_request, diacritize_request, get_languages_request,
-    get_phoneme_inventory_request, get_voices_request, load_model_request, phonemize_request,
+    cancel_synthesis_request, clone_voice_request, delete_voice_request, diacritize_request,
+    get_languages_request, get_phoneme_inventory_request, get_voice_items_request,
+    get_voices_request, load_model_request, phonemize_request, rename_voice_request,
     synthesize_request,
 };
 use errors::track_err;
@@ -108,6 +112,46 @@ pub async fn get_voices(
     state: State<'_, RunnerState>,
 ) -> Result<Vec<String>, String> {
     get_voices_request(app, state).await
+}
+
+/// Every voice with its name, cloned voices included.
+#[tauri::command]
+pub async fn get_voice_items(
+    app: tauri::AppHandle,
+    state: State<'_, RunnerState>,
+) -> Result<Vec<VoiceItem>, String> {
+    get_voice_items_request(app, state).await
+}
+
+/// Make a voice from a recording (a file, or WAV bytes recorded in the app).
+/// The bundle's reference encoder has to be in place first
+/// (`prepare_voice_cloning`).
+#[tauri::command]
+pub async fn clone_voice(
+    app: tauri::AppHandle,
+    state: State<'_, RunnerState>,
+    request: CloneVoiceRequest,
+) -> Result<VoiceItem, String> {
+    clone_voice_request(app, state, request).await
+}
+
+#[tauri::command]
+pub async fn rename_voice(
+    app: tauri::AppHandle,
+    state: State<'_, RunnerState>,
+    id: String,
+    name: String,
+) -> Result<VoiceItem, String> {
+    rename_voice_request(app, state, id, name).await
+}
+
+#[tauri::command]
+pub async fn delete_voice(
+    app: tauri::AppHandle,
+    state: State<'_, RunnerState>,
+    id: String,
+) -> Result<(), String> {
+    delete_voice_request(app, state, id).await
 }
 
 #[tauri::command]

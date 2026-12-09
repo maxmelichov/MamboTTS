@@ -211,6 +211,44 @@ pub async fn fetch_optional_files(app: tauri::AppHandle) -> Result<ModelBundle, 
     })
 }
 
+/// Make sure the bundle has the graph voice cloning needs
+/// ([`mambotts_registry::BLUE_REFERENCE_ENCODER`], 136 MB), fetching it the
+/// first time. Progress goes out as `voice_clone_download_progress`; the
+/// download resumes from its `.part` and takes its name only once its size
+/// and SHA-256 match.
+#[tauri::command]
+pub async fn prepare_voice_cloning(app: tauri::AppHandle) -> Result<(), String> {
+    let inner = async {
+        let file = mambotts_registry::BLUE_REFERENCE_ENCODER;
+        let dir = blue_dir(&app)?;
+        if has_expected_size(&dir.join(file.name), &file) {
+            return Ok(());
+        }
+        let _guard = download_lock().lock().await;
+        let total = file.size;
+        fetch_verified(&http_client()?, &file, &dir.join(file.name), |downloaded| {
+            let _ = app.emit(
+                "voice_clone_download_progress",
+                ModelDownloadProgress {
+                    downloaded,
+                    total: Some(total),
+                    progress: Some((downloaded as f64 / total as f64).clamp(0.0, 0.99)),
+                    stage: "downloading",
+                },
+            );
+        })
+        .await
+    };
+    inner.await.map_err(|err: String| {
+        analytics::track_error(
+            &app,
+            analytics::events::ERROR_MODEL_DOWNLOAD_FAILED,
+            err,
+            serde_json::json!({"operation": "prepare_voice_cloning", "runtime": "blue"}),
+        )
+    })
+}
+
 /// The optional files of the current release this build wants, fetched into
 /// an installed bundle directory, for the command and the tests.
 pub(crate) async fn fetch_optional_files_in(client: &reqwest::Client, dir: &Path) -> Result<(), String> {

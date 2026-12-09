@@ -1,7 +1,7 @@
 import { Loader2, Play, RotateCw, Square, X } from "lucide-react";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { cn } from "../../lib/classNames";
-import type { EditorInputSource } from "../../lib/types";
+import type { EditorInputSource, VoiceItem } from "../../lib/types";
 import { Button, Card } from "../../components/ui";
 import { GenerationControls } from "./GenerationControls";
 import { unlockAudio } from "../../lib/audioContext";
@@ -84,19 +84,25 @@ function groupHebrewWords(clusters: ReturnType<typeof hebrewLetterClusters>) {
   return words;
 }
 
-type EditorTab = "text" | "diacritics" | "phonemes";
+export type EditorTab = "text" | "diacritics" | "phonemes";
 
-/** The tiny uppercase label style the tabs use, shared by everything quiet in the editor chrome. */
-const chromeLabel = "text-[10px] font-bold uppercase tracking-[0.16em]";
-const groupLabel = "text-[10px] font-bold uppercase tracking-[0.16em] text-secondary/40";
+/** The label style the tabs and the switch share. */
+const chromeLabel = "text-[13px] font-medium";
+const groupLabel = "text-[12px] font-medium text-muted";
 /** A compact key in the Niqqud and IPA palettes. */
 const keycap = "grid h-8 min-w-8 place-items-center rounded-md border px-2 text-primary transition-colors disabled:opacity-50";
 /** The full-bleed editing surface every tab shares. */
-const surface = "w-full resize-none bg-white p-8 text-start text-lg font-medium leading-relaxed text-primary outline-none placeholder:text-secondary/20";
+const surface = "w-full resize-none bg-white px-6 py-5 text-start text-[16px] leading-7 text-primary outline-none placeholder:text-muted/70";
 
 type EditorCardProps = {
   blueVoice: string;
-  blueVoiceIds: string[];
+  voiceItems: VoiceItem[];
+  /** The last take's IPA (what the model read), or "" before the first take. */
+  takeIpa: string;
+  /** The last take's niqqud, when it was generated with the switch on. */
+  takeNiqqud: string;
+  /** A tab someone asked for from outside the editor ("Edit IPA"); `nonce` makes a repeat count. */
+  requestedTab: { tab: EditorTab; nonce: number } | null;
   speed: number | null;
   steps: number;
   setBlueVoice: (voice: string) => void;
@@ -119,7 +125,7 @@ type EditorCardProps = {
   setDiacritics: (text: string) => void;
   clearDiacritics: () => void;
   /** Resolves with the vocalized text. */
-  addDiacritics: () => Promise<string>;
+  addDiacritics: (keepPhonemes?: boolean) => Promise<string>;
   phonemes: string;
   setPhonemes: (phonemes: string) => void;
   /** Takes niqqud produced in the same step, before state has caught up with it. */
@@ -152,7 +158,10 @@ export function EditorCard({
   stopVoice,
   stopping,
   blueVoice,
-  blueVoiceIds,
+  voiceItems,
+  takeIpa,
+  takeNiqqud,
+  requestedTab,
   speed,
   steps,
   setBlueVoice,
@@ -166,7 +175,12 @@ export function EditorCard({
   const tab: EditorTab = (selectedTab === "diacritics" && !diacriticsEnabled) || (selectedTab === "phonemes" && !pronunciationEnabled)
     ? "text"
     : selectedTab;
+  useEffect(() => {
+    if (requestedTab) setTab(requestedTab.tab);
+  }, [requestedTab]);
   const phonemeInput = useRef<HTMLTextAreaElement>(null);
+  const phonemesFromTake = Boolean(takeIpa) && phonemes === takeIpa;
+  const diacriticsFromTake = Boolean(takeNiqqud) && diacritics === takeNiqqud;
   const [converting, setConverting] = useState<"diacritics" | "phonemes" | null>(null);
   const [editorError, setEditorError] = useState("");
   const [selectedLetter, setSelectedLetter] = useState<number | null>(null);
@@ -204,7 +218,7 @@ export function EditorCard({
       if (kinds.includes("diacritics")) {
         setConverting("diacritics");
         setSelectedLetter(null);
-        vocalized = await addDiacritics();
+        vocalized = await addDiacritics(!kinds.includes("phonemes"));
       }
       if (kinds.includes("phonemes")) {
         setConverting("phonemes");
@@ -229,14 +243,16 @@ export function EditorCard({
       selectTab("text");
       return;
     }
-    selectTab(isHebrew ? "diacritics" : "phonemes");
+    // The last take's IPA is already in the IPA layer, so that is the tab to
+    // open on; without a take, the niqqud comes first for Hebrew.
+    selectTab(phonemesFromTake || !isHebrew ? "phonemes" : "diacritics");
     // The layers are there to correct the reading, so they open already
     // holding the model's reading of the text rather than empty. One that
-    // still has content (even stale niqqud, which says so) is left alone,
-    // except that fresh niqqud clears the IPA, which then follows it.
+    // still has content (the last take's IPA, even stale niqqud, which says
+    // so) is left alone; only what no take produced yet is asked for.
     if (!text.trim()) return;
     const fillDiacritics = isHebrew && !diacritics.trim();
-    const fillPhonemes = fillDiacritics || !phonemes.trim();
+    const fillPhonemes = !phonemes.trim();
     const kinds = [
       ...(fillDiacritics ? ["diacritics" as const] : []),
       ...(fillPhonemes ? ["phonemes" as const] : []),
@@ -292,13 +308,14 @@ export function EditorCard({
     ...(pronunciationEnabled ? [{ id: "phonemes" as const, label: "IPA" }] : []),
   ];
   const switchLabel = isHebrew ? "Niqqud & IPA" : "IPA";
+  const sourceLabel = inputSource === "phonemes" ? "IPA" : inputSource === "diacritics" ? "niqqud" : "text";
   const locked = busy || converting !== null;
 
   /** The slim line under a layer: one quiet hint on the left, small actions on the right. */
   function layerToolbar(hint: string, onRefresh: () => void, onClear: (() => void) | null, refreshLabel: string, refreshing: boolean) {
     return (
-      <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-8 pb-3">
-        <p className={cn("min-w-0 text-xs", editorError ? "text-red-600" : "text-secondary/50")}>{editorError || hint}</p>
+      <div className="flex min-h-10 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-6 pb-3">
+        <p className={cn("min-w-0 text-[12.5px]", editorError ? "text-danger" : "text-secondary")}>{editorError || hint}</p>
         <div className="flex shrink-0 items-center gap-1">
           {onClear && (
             <Button variant="ghost" onClick={onClear} disabled={locked} className="h-7 gap-1.5 rounded-md px-2.5 text-xs">
@@ -316,9 +333,19 @@ export function EditorCard({
   }
 
   return (
-    <Card className="relative overflow-hidden p-0 shadow-xl border-none">
-      <div className="flex flex-wrap items-end justify-between gap-x-4 border-b border-border/10 bg-background/10 px-8 pt-5">
-        <div role="tablist" aria-label="Editor layer" className="flex items-center gap-2">
+    <Card
+      className="relative overflow-hidden p-0"
+      onKeyDown={(event) => {
+        // Cmd/Ctrl+Enter generates from wherever the cursor is in the editor.
+        if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !busy && synthesisInput.trim()) {
+          event.preventDefault();
+          unlockAudio();
+          createVoice();
+        }
+      }}
+    >
+      <div className="flex flex-wrap items-end justify-between gap-x-4 border-b border-border px-4 pt-2">
+        <div role="tablist" aria-label="Editor layer" className="flex items-center">
           {tabs.map((item) => (
             <button
               key={item.id}
@@ -326,7 +353,7 @@ export function EditorCard({
               role="tab"
               aria-selected={tab === item.id}
               onClick={() => selectTab(item.id)}
-              className={cn("flex items-center gap-1.5 border-b-2 px-3 pb-3", chromeLabel, "transition-colors", tab === item.id ? "border-primary text-primary" : "border-transparent text-secondary/40 hover:text-primary")}
+              className={cn("-mb-px flex h-11 items-center gap-1.5 border-b-2 px-3", chromeLabel, "transition-colors", tab === item.id ? "border-primary text-primary" : "border-transparent text-secondary hover:text-primary")}
             >
               {item.label}
             </button>
@@ -341,12 +368,12 @@ export function EditorCard({
           title={pronunciationEnabled
             ? `Hide ${switchLabel}; Generate goes back to the plain text`
             : `Fix the pronunciation by editing the ${isHebrew ? "niqqud and IPA" : "IPA"} of your text`}
-          className={cn("group flex items-center gap-2 pb-3", chromeLabel, "transition-colors disabled:cursor-not-allowed disabled:opacity-50", pronunciationEnabled ? "text-primary" : "text-secondary/40 hover:text-primary")}
+          className={cn("group flex h-11 items-center gap-2 px-2", chromeLabel, "transition-colors disabled:cursor-not-allowed disabled:opacity-50", pronunciationEnabled ? "text-primary" : "text-secondary hover:text-primary")}
         >
           {converting && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}
           {switchLabel}
-          <span aria-hidden className={cn("relative h-3.5 w-6 rounded-full transition-colors", pronunciationEnabled ? "bg-primary" : "bg-secondary/20 group-hover:bg-secondary/35")}>
-            <span className={cn("absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-all", pronunciationEnabled ? "left-3" : "left-0.5")} />
+          <span aria-hidden className={cn("relative h-[18px] w-8 rounded-full transition-colors", pronunciationEnabled ? "bg-primary" : "bg-border group-hover:bg-muted/50")}>
+            <span className={cn("absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white shadow-sm transition-all", pronunciationEnabled ? "left-[16px]" : "left-[2px]")} />
           </span>
         </button>
       </div>
@@ -361,7 +388,7 @@ export function EditorCard({
           lang={isHebrew ? "he" : language === "auto" ? undefined : language}
           onChange={(event) => setText(event.currentTarget.value)}
           disabled={busy}
-          className={cn(surface, "min-h-[320px]")}
+          className={cn(surface, "min-h-[260px]")}
         />
       ) : tab === "diacritics" ? (
         <div className="bg-white">
@@ -379,15 +406,17 @@ export function EditorCard({
             diacriticsStale
               ? "The text changed since this niqqud was added, so Generate reads the plain text. Refresh to catch up."
               : inputSource === "phonemes"
-                ? "Generate reads the IPA tab. Editing here clears it, so Generate reads this niqqud instead."
-                : "Edit freely. Generate speaks this vocalized text.",
+                ? `${diacriticsFromTake ? "The niqqud of the last take. " : ""}Generate reads the IPA tab; editing here clears it, so Generate reads this niqqud instead.`
+                : diacriticsFromTake
+                  ? "The niqqud of the last take. Edit a mark and Generate speaks your version."
+                  : "Edit freely. Generate speaks this vocalized text.",
             () => void runConversion(["diacritics"]),
             diacritics ? clearDiacritics : null,
-            diacritics ? "Refresh from text" : "Add from text",
+            diacritics ? "Redo from text" : "Add from text",
             converting === "diacritics",
           )}
           {diacritics && (
-            <div className="space-y-4 border-t border-border/10 bg-background/10 px-8 py-5">
+            <div className="space-y-4 border-t border-border bg-background/50 px-6 py-4">
               <div>
                 <p className={cn("mb-2", groupLabel)}>{selectedCharacter ? "Letter" : "Pick a letter to change its marks"}</p>
                 <div dir="rtl" lang="he" className="flex flex-wrap gap-x-4 gap-y-1 text-xl leading-relaxed text-primary">
@@ -425,7 +454,7 @@ export function EditorCard({
                             aria-pressed={selectedMarks.has(mark)}
                             onClick={() => changeDiacritic(mark, groupIndex === 0)}
                             disabled={busy}
-                            className={cn(keycap, selectedMarks.has(mark) ? "border-primary bg-primary text-white" : "border-border/30 bg-white hover:border-primary/50")}
+                            className={cn(keycap, selectedMarks.has(mark) ? "border-primary bg-primary text-white" : "border-border bg-white hover:border-primary/50")}
                           >
                             <span dir="rtl" lang="he" className="text-xl leading-none">{selectedCharacter}{mark}</span>
                           </button>
@@ -447,19 +476,21 @@ export function EditorCard({
             onChange={(event) => setPhonemes(event.currentTarget.value)}
             dir="ltr"
             disabled={busy}
-            className={cn(surface, "min-h-[200px] pb-4")}
+            className={cn(surface, "ipa min-h-[200px] pb-4")}
           />
           {layerToolbar(
-            diacriticsEnabled && diacritics && !diacriticsStale
-              ? "Read from your niqqud. Generate sends this IPA as is."
-              : "Generate sends this IPA as is, instead of the text.",
+            phonemesFromTake
+              ? "Exactly what the model read for the last take. Edit a sound and Generate speaks your version."
+              : diacriticsEnabled && diacritics && !diacriticsStale
+                ? "Read from your niqqud. Generate sends this IPA as is."
+                : "Generate sends this IPA as is, instead of the text.",
             () => void runConversion(["phonemes"]),
             phonemes ? () => setPhonemes("") : null,
-            phonemes ? "Refresh from text" : "Convert text",
+            phonemes ? "Redo from text" : "Convert text",
             converting === "phonemes",
           )}
           {isHebrew && (
-            <div className="flex flex-wrap gap-x-6 gap-y-3 border-t border-border/10 bg-background/10 px-8 py-5">
+            <div className="flex flex-wrap gap-x-6 gap-y-3 border-t border-border bg-background/50 px-6 py-4">
               {hebrewPhonemeGroups.map((group) => (
                 <div key={group.label} className="min-w-0">
                   <p className={cn("mb-1.5", groupLabel)}>{group.label}</p>
@@ -471,7 +502,7 @@ export function EditorCard({
                         title={`${phoneme.symbol}: ${phoneme.name}`}
                         onClick={() => insertPhoneme(phoneme.symbol)}
                         disabled={busy}
-                        className={cn(keycap, "border-border/30 bg-white hover:border-primary/50")}
+                        className={cn(keycap, "border-border bg-white hover:border-primary/50")}
                       >
                         <span className="text-base leading-none">{phoneme.symbol}</span>
                       </button>
@@ -483,11 +514,11 @@ export function EditorCard({
           )}
         </div>
       )}
-      <div className="space-y-4 border-t border-border/10 bg-background/10 px-8 py-5">
+      <div className="space-y-3 border-t border-border bg-background/50 px-6 py-4">
         <GenerationControls
           busy={busy}
           blueVoice={blueVoice}
-          blueVoiceIds={blueVoiceIds}
+          voiceItems={voiceItems}
           speed={speed}
           steps={steps}
           setBlueVoice={setBlueVoice}
@@ -495,9 +526,11 @@ export function EditorCard({
           setSteps={setSteps}
         />
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4 text-[10px] font-bold uppercase tracking-[0.2em] text-secondary">
-            <span className={cn("opacity-40 transition-colors", synthesisInput.length > 500 ? "text-amber-600 opacity-100" : "")}>{synthesisInput.length} Characters</span>
-          </div>
+          <p className="tabular text-[12.5px] text-muted">
+            Speaks the {sourceLabel}
+            <span aria-hidden> · </span>
+            <span className={cn(synthesisInput.length > 5000 && "text-secondary")}>{synthesisInput.length.toLocaleString()} characters</span>
+          </p>
           {busy ? (
             // While a take is generating the same slot becomes Stop, so a long
             // document started by mistake can be abandoned without quitting.
@@ -505,14 +538,14 @@ export function EditorCard({
             // resting on this slot from the click, and the pointing hand is
             // white, so a white button here made the cursor all but vanish
             // for the whole generation.
-            <Button onClick={stopVoice} disabled={stopping} title="Stop generating" className="h-12 px-8 text-sm shadow-xl shadow-primary/5">
+            <Button onClick={stopVoice} disabled={stopping} title="Stop generating" className="h-10 min-w-[128px] px-5 text-[14px]">
               <span className="flex items-center gap-2">
                 {stopping ? <Loader2 className="h-4 w-4 animate-spin" /> : <Square className="h-3.5 w-3.5 fill-current" />}
                 {stopping ? "Stopping..." : "Stop"}
               </span>
             </Button>
           ) : (
-            <Button onClick={() => { unlockAudio(); createVoice(); }} disabled={!synthesisInput.trim()} className="h-12 px-8 text-sm shadow-xl shadow-primary/5 transition-transform hover:scale-[1.01]">
+            <Button onClick={() => { unlockAudio(); createVoice(); }} disabled={!synthesisInput.trim()} title="Generate (Ctrl or ⌘ + Enter)" className="h-10 min-w-[128px] px-5 text-[14px]">
               <span className="flex items-center gap-2">
                 <Play className="h-3.5 w-3.5 fill-current" />
                 Generate

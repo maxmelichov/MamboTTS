@@ -51,6 +51,7 @@ function App() {
     // the server falls back to its own default when no voice is sent.
     blueVoice: "",
     blueVoiceIds: [],
+    voiceItems: [],
     speaker: 0,
     targetSpeaker: 0,
     // A speed someone chose once is a preference, so it outlives the session.
@@ -58,6 +59,8 @@ function App() {
     steps: storedSteps(),
     audioPath: "",
     streamChunkUrls: [],
+    takeChunks: [],
+    takeInput: null,
     generation: 0,
     audioAutoplayPending: false,
     step: "idle",

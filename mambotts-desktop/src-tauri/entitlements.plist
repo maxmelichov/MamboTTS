@@ -9,5 +9,8 @@
          library from another team, so the server would die at launch. -->
     <key>com.apple.security.cs.disable-library-validation</key>
     <true/>
+    <!-- Recording a clip to clone a voice (Voices > Clone a voice > Record). -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
 </dict>
 </plist>

@@ -43,16 +43,16 @@ export function HebrewG2pUpgrade({ bundle }: { bundle: ModelBundle | null }) {
     : "The full-precision RenikudPlus reads Hebrew as bluetts.com does. MamboTTS keeps working on the compact model until it is ready.";
 
   return (
-    <Card className="space-y-3 border-none p-5 shadow-xl" role="status" aria-live="polite">
-      <div className="flex items-center justify-between gap-3 text-[11px] font-bold uppercase tracking-widest">
+    <Card className="space-y-3 p-5" role="status" aria-live="polite">
+      <div className="flex items-center justify-between gap-3 text-[13px] font-medium">
         <span className="flex items-center gap-2 text-primary">
           <Download className="h-3.5 w-3.5" />
           {title}
         </span>
-        <span className="font-mono text-sm">{value}%</span>
+        <span className="tabular text-[13px]">{value}%</span>
       </div>
       <Progress value={value} />
-      <p className="text-xs text-secondary/55">
+      <p className="text-[12.5px] text-secondary">
         {progress?.total
           ? `${filesize(progress.downloaded, { standard: "jedec" })} of ${filesize(progress.total, { standard: "jedec" })}. `
           : ""}

@@ -12,12 +12,12 @@ export function CreateStatus({ step, status }: { step: CreateStep; status: strin
   const activeIndex = steps.findIndex(([key]) => key === step);
 
   return (
-    <Card className="border-none bg-surface shadow-lg rounded-xl">
-      <div className="flex items-center gap-3 p-4">
-        <Loader2 className="h-4 w-4 animate-spin text-primary" />
-        <div className="flex-1">
-          <p className="text-sm font-semibold">{status}</p>
-          <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-border/40">
+    <Card className="p-4" role="status" aria-live="polite">
+      <div className="flex items-center gap-3">
+        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-medium text-primary">{status}</p>
+          <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-accent">
             <motion.div
               className="h-full bg-primary"
               initial={{ width: "0%" }}

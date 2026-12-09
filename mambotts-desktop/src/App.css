@@ -1,41 +1,77 @@
 @import "tailwindcss";
 
+/* Warm paper, ink, and the Mt mark's yellow as the one accent: it marks
+   what is live (the chunk being heard, the recording in progress) and
+   nothing else. */
 @theme {
-  --color-background: #FBFBFA;
+  --color-background: #F6F5F1;
   --color-surface: #FFFFFF;
-  --color-primary: #111111;
-  --color-secondary: #68645C;
-  --color-border: #E2DFD5;
-  --color-accent: #EFEFEF;
-  --color-brand: #111111;
-  
-  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
-  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
-  --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
-  --shadow-2xl: 0 18px 50px rgba(28, 28, 23, 0.06);
+  --color-primary: #151514;
+  --color-secondary: #66625A;
+  --color-muted: #8B867C;
+  --color-border: #E4E1D8;
+  --color-accent: #F0EEE8;
+  --color-brand: #FCD423;
+  --color-brand-soft: #FEF5C7;
+  --color-brand-ink: #4A3B00;
+  --color-danger: #B42318;
+
+  --shadow-sm: 0 1px 2px 0 rgb(21 21 20 / 0.05);
+  --shadow-md: 0 1px 2px rgb(21 21 20 / 0.04), 0 6px 16px -8px rgb(21 21 20 / 0.12);
+  --shadow-lg: 0 1px 2px rgb(21 21 20 / 0.04), 0 10px 28px -12px rgb(21 21 20 / 0.14);
+  --shadow-xl: 0 1px 2px rgb(21 21 20 / 0.04), 0 10px 28px -12px rgb(21 21 20 / 0.14);
+  --shadow-2xl: 0 1px 2px rgb(21 21 20 / 0.04), 0 16px 40px -16px rgb(21 21 20 / 0.16);
 }
 
 :root {
+  /* The platform's own face: this is a desktop tool, and SF / Segoe read as
+     native at the 13-15 px it mostly runs at. */
   font-family:
-    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   color: var(--color-primary);
   background: var(--color-background);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  caret-color: var(--color-primary);
 }
 
 body {
   margin: 0;
-  @apply bg-background text-primary selection:bg-primary/10;
+  @apply bg-background text-primary;
+}
+
+::selection {
+  background: var(--color-brand-soft);
+  color: var(--color-primary);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+textarea:focus-visible {
+  outline: none;
 }
 
 button,
 textarea,
-select {
+select,
+input {
   font: inherit;
+}
+
+/* IPA reads in the platform's sans, which has every IPA glyph; numerals in
+   timings line up. */
+.ipa {
+  font-variant-ligatures: none;
+  letter-spacing: 0.005em;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 @keyframes loading-slide {
@@ -66,12 +102,15 @@ select {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(17, 17, 17, 0.05);
+  background: rgba(21, 21, 20, 0.12);
   border-radius: 10px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(17, 17, 17, 0.1);
+  background: rgba(21, 21, 20, 0.22);
+  background-clip: padding-box;
 }
 
 /* Speech speed slider. Native range inputs ignore almost everything Tailwind
