@@ -26,6 +26,8 @@ renikud-plus-rs = { path = "../renikud-plus-rs" }
 # float_roundtrip: numbers parse to the nearest double, as JavaScript and
 # Python parse them (voice styles, speed_scale, the golden file).
 serde_json = { version = "1", features = ["float_roundtrip"] }
+# Reference clips for voice cloning (clone.rs): WAV, MP3, FLAC, Ogg Vorbis, M4A.
+symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "mp3", "flac", "ogg", "vorbis", "isomp4", "aac"] }
 unicode-normalization = "0.1"
 
 [dev-dependencies]
