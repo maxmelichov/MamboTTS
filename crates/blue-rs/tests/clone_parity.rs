@@ -97,8 +97,13 @@ fn cloned_styles_match_blue_onnx() {
                 // other side of a rounding step; the encoder reads
                 // log-spectra, so those few LSBs in near-silence move the
                 // style by about this much (blue-onnx: two different
-                // resamplers give ~0.985).
-                assert!(cosine > 0.999, "{stem} {key}: cosine {cosine}");
+                // resamplers give ~0.985). That float32 matmul is BLAS's, so
+                // its summation order is the machine's: fixtures made on
+                // Windows (numpy's OpenBLAS) put 193-196 of 464k samples of
+                // 48, 24 and 16 kHz clips a step away from ours, every one
+                // within 0.005 of a step's midpoint, and gave cosines of
+                // 0.9979-0.9988 where macOS (Accelerate) gave 0.9994-0.9999.
+                assert!(cosine > 0.995, "{stem} {key}: cosine {cosine}");
             } else {
                 assert!(cosine > 0.999999, "{stem} {key}: cosine {cosine}");
                 assert!(max_abs < 1e-4, "{stem} {key}: max |diff| {max_abs}");
