@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MSIX manifest for the Microsoft Store build of MamboTTS.
+  scripts/windows/build-msix.ps1 fills the {{...}} tokens (identity from
+  store-identity.json or its parameters, version from tauri.conf.json) and
+  writes the result as AppxManifest.xml at the root of the package layout.
+  See docs/windows-store.md.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+
+  <Identity
+    Name="{{IDENTITY_NAME}}"
+    Publisher="{{PUBLISHER}}"
+    Version="{{VERSION}}"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>{{DISPLAY_NAME}}</DisplayName>
+    <PublisherDisplayName>{{PUBLISHER_DISPLAY_NAME}}</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>On-device text to speech for Hebrew and English.</Description>
+  </Properties>
+
+  <Dependencies>
+    <!-- 19041 = Windows 10 2004. WebView2, which the UI runs in, ships with
+         Windows 11 and reaches supported Windows 10 builds through Windows
+         Update; an MSIX cannot run its bootstrapper. -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+    <!-- The MSVC runtime ONNX Runtime and the Rust binaries load
+         (vcruntime140, vcruntime140_1, msvcp140). The Store installs this
+         framework with the app; build-msix.ps1 -Install fetches it for a
+         sideload. -->
+    <PackageDependency
+      Name="Microsoft.VCLibs.140.00.UWPDesktop"
+      MinVersion="14.0.33728.0"
+      Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
+  </Dependencies>
+
+  <!-- The Store offers a listing in each language declared here. -->
+  <Resources>
+    <Resource Language="en-us" />
+    <Resource Language="he-il" />
+  </Resources>
+
+  <Applications>
+    <Application
+      Id="MamboTTS"
+      Executable="mambotts.exe"
+      EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="{{DISPLAY_NAME}}"
+        Description="On-device text to speech for Hebrew and English."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile
+          ShortName="{{DISPLAY_NAME}}"
+          Wide310x150Logo="Assets\Wide310x150Logo.png"
+          Square71x71Logo="Assets\Square71x71Logo.png"
+          Square310x310Logo="Assets\Square310x310Logo.png">
+          <uap:ShowNameOnTiles>
+            <uap:ShowOn Tile="square150x150Logo" />
+            <uap:ShowOn Tile="wide310x150Logo" />
+            <uap:ShowOn Tile="square310x310Logo" />
+          </uap:ShowNameOnTiles>
+        </uap:DefaultTile>
+        <uap:SplashScreen Image="Assets\SplashScreen.png" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <!-- First-run model download from Hugging Face. A full-trust app is not
+         sandboxed, so this documents the network use rather than gating it. -->
+    <Capability Name="internetClient" />
+    <!-- A Win32 desktop app (Tauri + WebView2) that starts its speech engine,
+         mambotts-server.exe, as a child process on 127.0.0.1. -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
