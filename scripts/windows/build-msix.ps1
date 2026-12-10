@@ -234,6 +234,11 @@ $manifestPath = Join-Path $layout 'AppxManifest.xml'
 Step 'Indexing the logos (resources.pri)'
 $priConfig = Join-Path $OutDir 'priconfig.xml'
 Invoke-Checked $makepri @('createconfig', '/cf', $priConfig, '/dq', 'en-US', '/pv', '10.0.0', '/o')
+# The default config splits scale and language variants into resource packs,
+# which only a bundle can carry. One .msix holds them all in resources.pri.
+$priXml = [xml](Get-Content $priConfig -Raw)
+foreach ($node in @($priXml.SelectNodes('//packaging'))) { [void]$node.ParentNode.RemoveChild($node) }
+$priXml.Save($priConfig)
 Invoke-Checked $makepri @('new', '/pr', $layout, '/cf', $priConfig, '/mn', $manifestPath, '/of', (Join-Path $layout 'resources.pri'), '/o')
 
 # ---------------------------------------------------------------- pack
