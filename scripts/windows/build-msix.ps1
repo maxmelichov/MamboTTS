@@ -80,7 +80,13 @@ function Step([string]$Message) { Write-Host "==> $Message" -ForegroundColor Cya
 function Invoke-Checked {
     param([string]$Exe, [string[]]$Arguments)
     Write-Host "+ $Exe $($Arguments -join ' ')" -ForegroundColor DarkGray
-    & $Exe @Arguments
+    # Windows PowerShell 5.1 turns a native tool's stderr into error records
+    # once the script's output is redirected (`*> build.log`, `| Tee-Object`),
+    # and under ErrorActionPreference Stop the first progress line cargo writes
+    # there ("Compiling ...") ended the script. The exit code is the verdict.
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Exe @Arguments } finally { $ErrorActionPreference = $saved }
     if ($LASTEXITCODE -ne 0) { throw "$Exe exited with code $LASTEXITCODE" }
 }
 
