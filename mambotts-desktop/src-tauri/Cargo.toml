@@ -39,6 +39,11 @@ tauri-plugin-clipboard-manager = "2"
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 sha2 = "0.10"
 
+# The Microsoft Store (MSIX) build: `tauri build --features store`, as
+# scripts/windows/build-msix.ps1 does. See docs/windows-store.md.
+[features]
+store = ["windows-sys/Win32_Storage_Packaging_Appx"]
+
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1", features = ["net"] }

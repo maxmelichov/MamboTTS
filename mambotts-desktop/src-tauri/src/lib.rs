@@ -2,6 +2,8 @@ mod analytics;
 mod download;
 mod files;
 mod model;
+#[cfg(feature = "store")]
+mod packaged;
 mod runner;
 
 #[tauri::command]
@@ -44,6 +46,14 @@ pub fn run() {
             runner::cancel_synthesis,
             runner::export_audio_file,
         ]);
+
+    #[cfg(feature = "store")]
+    {
+        builder = builder.setup(|app| {
+            packaged::grant_models_dir(app.handle());
+            Ok(())
+        });
+    }
 
     if analytics::is_aptabase_configured() {
         let options = tauri_plugin_aptabase::InitOptions {

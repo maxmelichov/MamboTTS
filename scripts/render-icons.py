@@ -21,6 +21,8 @@ Outputs (all under mambotts-desktop/src-tauri/icons unless noted):
   * icon.icns, which keeps the macOS full-bleed rounded square
   * android/ mipmaps
   * ../installer/header.bmp and ../installer/sidebar.bmp for the NSIS wizard
+  * ../msix/Assets: the MSIX (Microsoft Store) logos at every scale and
+    target size, named the way MakePri indexes them
   * mambotts-desktop/app-icon.png, mambotts-desktop/public/icon.png and
     mambotts-website/public/favicon.ico
 """
@@ -45,6 +47,23 @@ WEBSITE = ROOT / "mambotts-website"
 SRC = DESKTOP / "icon-src"
 ICONS = DESKTOP / "src-tauri" / "icons"
 INSTALLER = DESKTOP / "src-tauri" / "installer"
+MSIX_ASSETS = DESKTOP / "src-tauri" / "msix" / "Assets"
+
+# MSIX logos: (file stem, width, height at scale-100, share of the height the
+# mark takes). The win art already carries its own margin around the tile.
+MSIX_LOGOS = [
+    ("StoreLogo", 50, 50, 1.0),
+    ("Square44x44Logo", 44, 44, 1.0),
+    ("Square71x71Logo", 71, 71, 0.8),
+    ("Square150x150Logo", 150, 150, 0.8),
+    ("Square310x310Logo", 310, 310, 0.6),
+    ("Wide310x150Logo", 310, 150, 0.8),
+    ("SplashScreen", 620, 300, 0.6),
+]
+MSIX_SCALES = [100, 125, 150, 200, 400]
+# The taskbar, Start, Alt-Tab and Explorer pick the app list icon by exact
+# pixel size, unplated (no accent-colour plate behind it).
+MSIX_TARGET_SIZES = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256]
 
 # Windows/Linux art: the mark on transparency, no macOS-style background tile.
 # Each entry is the largest pixel size the drawing is meant for.
@@ -163,6 +182,26 @@ def write_bmp(svg_name: str, path: Path, width: int, height: int) -> None:
     print(f"  {path.relative_to(ROOT)} ({flat.width}x{flat.height}, 24-bit)")
 
 
+def msix_logo(width: int, height: int, share: float) -> Image.Image:
+    """The mark centred on a transparent canvas, from the drawing for its size."""
+    canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    side = round(min(width, height) * share)
+    art = win(side)
+    canvas.paste(art, ((width - side) // 2, (height - side) // 2), art)
+    return canvas
+
+
+def write_msix_assets() -> None:
+    for stem, width, height, share in MSIX_LOGOS:
+        for scale in MSIX_SCALES:
+            w, h = round(width * scale / 100), round(height * scale / 100)
+            write_png(msix_logo(w, h, share), MSIX_ASSETS / f"{stem}.scale-{scale}.png")
+    for size in MSIX_TARGET_SIZES:
+        art = win(size)
+        for suffix in ("", "_altform-unplated", "_altform-lightunplated"):
+            write_png(art, MSIX_ASSETS / f"Square44x44Logo.targetsize-{size}{suffix}.png")
+
+
 def main() -> None:
     print("Windows / Linux PNGs")
     for name, size in [("32x32.png", 32), ("64x64.png", 64), ("128x128.png", 128),
@@ -173,6 +212,9 @@ def main() -> None:
     write_png(win(50), ICONS / "StoreLogo.png")
     for size in (30, 44, 71, 89, 107, 142, 150, 284, 310):
         write_png(win(size), ICONS / f"Square{size}x{size}Logo.png")
+
+    print("MSIX (Microsoft Store) logos")
+    write_msix_assets()
 
     print("Windows icon")
     write_ico(ICONS / "icon.ico", [16, 24, 32, 48, 64, 256])

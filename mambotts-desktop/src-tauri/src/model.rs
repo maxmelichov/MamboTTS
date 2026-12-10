@@ -653,6 +653,11 @@ pub(crate) async fn download_bundle_in(
 }
 
 fn models_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    // The Store build keeps them where Explorer can see them; see `packaged`.
+    #[cfg(feature = "store")]
+    if let Some(dir) = crate::packaged::local_state_dir(app) {
+        return Ok(dir.join("models"));
+    }
     let dir = app
         .path()
         .app_local_data_dir()
