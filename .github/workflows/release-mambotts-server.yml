@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag (for example: mambotts-server-v1.4.2)"
+        description: "Release tag (for example: mambotts-server-v1.5.0)"
         required: true
         type: string
   push:
