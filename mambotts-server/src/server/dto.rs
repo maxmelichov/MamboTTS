@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::runtime::Language;
+use crate::runtime::{Language, VoiceItem};
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct HealthResponse {
@@ -31,7 +31,27 @@ pub struct LanguagesResponse {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct VoicesResponse {
     pub runtime: String,
+    /// What a speech request's `voice` takes: the bundle's voices by name,
+    /// then cloned voices by id.
     pub voices: Vec<String>,
+    /// The same voices with the names to show, cloned ones marked `custom`.
+    pub items: Vec<VoiceItem>,
+}
+
+/// `POST /v1/voices/clone`: the recording is the request body (WAV, MP3,
+/// FLAC, OGG or M4A bytes, any sample rate), these come in the query.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct CloneVoiceQuery {
+    /// The new voice's name, at most 40 characters.
+    pub name: String,
+    /// The recording's file name, as a hint to its format.
+    #[serde(default)]
+    pub filename: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RenameVoiceBody {
+    pub name: String,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -60,6 +80,10 @@ pub struct LoadBody {
     pub speaker: u8,
     #[serde(default)]
     pub target_speaker: u8,
+    /// Where voices cloned from recordings are kept. Empty: the server's
+    /// `--voices-dir` or `MAMBOTTS_VOICES_DIR`, else in memory only.
+    #[serde(default)]
+    pub voices_dir: String,
 }
 
 impl Default for LoadBody {
@@ -70,6 +94,7 @@ impl Default for LoadBody {
             renikud_path: String::new(),
             speaker: 0,
             target_speaker: 0,
+            voices_dir: String::new(),
         }
     }
 }
@@ -119,6 +144,16 @@ pub struct SpeechBody {
     /// (Fast 5-6, Mid 7-9, High 10-12, Best 13-16).
     #[serde(default)]
     pub steps: u32,
+    /// Streamed responses only: before each audio chunk, send a frame of
+    /// kind 5 whose payload is JSON describing it (`index`, `phonemes` the
+    /// graphs read, `language`, `duration` in seconds, `samples`).
+    #[serde(default)]
+    pub chunk_info: bool,
+    /// Streamed Hebrew text only: after the last chunk, send a frame of kind
+    /// 6 whose payload is JSON `{"niqqud": ...}`, the input with niqqud (and
+    /// stress marks) as RenikudPlus reads it after the text preparation.
+    #[serde(default)]
+    pub niqqud: bool,
 }
 
 /// Which generation to stop. Without an id, every running and queued
@@ -167,7 +202,11 @@ fn default_stress() -> bool {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct PhonemizeResponse {
+    /// The chunks below, each on its own paragraph (a blank line between
+    /// them), so sending it back as phoneme input is cut the same way.
     pub phonemes: String,
+    /// The phonemes of each chunk, as a synthesis of the input feeds them.
+    pub chunks: Vec<String>,
 }
 
 /// Pointed Hebrew, not phonemes, so it goes out under `text`.

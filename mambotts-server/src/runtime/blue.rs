@@ -3,10 +3,14 @@ use std::{collections::HashMap, path::PathBuf, sync::OnceLock};
 use anyhow::{Context, Result, bail};
 use blue_rs::{
     BlueTts, SynthesisOptions, VoiceStyle,
+    clone::ReferenceEncoder,
     phonemize::{Language, Phonemizer},
 };
 
-use super::{Language as RuntimeLanguage, Runtime};
+use super::{
+    ChunkCallback, Language as RuntimeLanguage, Runtime, SpokenChunk, VoiceItem,
+    custom_voices::{CustomVoices, clean_name},
+};
 
 use mambotts_registry::{BLUE_POLYG2P_DIR, BLUE_VOICES, DEFAULT_BLUE_VOICE, blue_voice_name};
 
@@ -15,6 +19,11 @@ pub struct BlueRuntime {
     phonemizer: Phonemizer,
     styles: HashMap<String, VoiceStyle>,
     languages: Vec<RuntimeLanguage>,
+    model_dir: PathBuf,
+    /// Voices cloned from recordings.
+    custom: CustomVoices,
+    /// The bundle's `reference_encoder.onnx`, loaded on the first clone.
+    encoder: Option<ReferenceEncoder>,
 }
 
 /// The `--lexicon` TSV, if the server was started with one.
@@ -38,6 +47,7 @@ impl BlueRuntime {
         renikud_path: PathBuf,
         speaker: u8,
         target_speaker: u8,
+        custom_voices_dir: Option<PathBuf>,
     ) -> Result<Self> {
         if !renikud_path.is_file() {
             bail!(
@@ -96,10 +106,14 @@ impl BlueRuntime {
                 .with_context(|| format!("Blue voice style {}", path.display()))?;
             styles.insert(voice.name.to_owned(), style);
         }
+        let custom = CustomVoices::open(custom_voices_dir, |style| tts.check_voice(style))?;
         Ok(Self {
             tts,
             phonemizer,
             styles,
+            model_dir,
+            custom,
+            encoder: None,
             languages: vec![
                 language("en", 0),
                 language("he", 1),
@@ -160,8 +174,24 @@ impl BlueRuntime {
         Self::language_for(phonemes, requested)
     }
 
-    fn normalize_voice(voice: &str) -> &str {
-        blue_voice_name(voice)
+    /// The style of a request's voice: a bundle voice by name in any letter
+    /// case, else a cloned voice by id or name; none means the default.
+    fn style(&self, voice: Option<&str>) -> Result<&VoiceStyle> {
+        let requested = voice.map(str::trim).filter(|v| !v.is_empty()).unwrap_or(DEFAULT_BLUE_VOICE);
+        if let Some(style) = self.styles.get(blue_voice_name(requested)) {
+            return Ok(style);
+        }
+        if let Some(voice) = self.custom.find(requested) {
+            return Ok(&voice.style);
+        }
+        bail!(
+            "unknown Blue voice `{requested}`; this bundle has {}",
+            self.voice_items()
+                .iter()
+                .map(|voice| voice.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
     }
 }
 
@@ -170,26 +200,84 @@ impl Runtime for BlueRuntime {
         &self.languages
     }
 
-    fn voices(&self) -> Option<Vec<String>> {
-        Some(
-            BLUE_VOICES
-                .iter()
-                .map(|voice| voice.name.to_owned())
-                .collect(),
+    fn voice_items(&self) -> Vec<VoiceItem> {
+        BLUE_VOICES
+            .iter()
+            .map(|voice| VoiceItem {
+                id: voice.name.to_owned(),
+                name: voice.name.to_owned(),
+                custom: false,
+            })
+            .chain(self.custom.iter().map(|voice| voice.item()))
+            .collect()
+    }
+
+    fn set_custom_voices_dir(&mut self, dir: Option<PathBuf>) -> Result<()> {
+        if self.custom.dir() == dir.as_deref() {
+            return Ok(());
+        }
+        let tts = &self.tts;
+        self.custom = CustomVoices::open(dir, |style| tts.check_voice(style))?;
+        Ok(())
+    }
+
+    fn clone_voice(&mut self, name: &str, audio: Vec<u8>, extension: Option<&str>) -> Result<VoiceItem> {
+        clean_name(name)?;
+        if self.encoder.is_none() {
+            self.encoder = Some(ReferenceEncoder::from_dir(&self.model_dir)?);
+        }
+        let encoder = self.encoder.as_mut().expect("loaded above");
+        let clip = blue_rs::clone::decode_audio(audio, extension)?;
+        let seconds = clip.seconds();
+        let style = encoder.style_from_clip(&clip)?;
+        self.tts.check_voice(&style)?;
+        self.custom.add(
+            name,
+            style,
+            serde_json::json!({
+                "seconds": (seconds * 100.0).round() / 100.0,
+                "sample_rate": clip.sample_rate,
+                "read_seconds": seconds.min(blue_rs::clone::READ_SECONDS),
+            }),
         )
+    }
+
+    fn rename_voice(&mut self, id: &str, name: &str) -> Result<VoiceItem> {
+        self.custom.rename(id, name)
+    }
+
+    fn delete_voice(&mut self, id: &str) -> Result<()> {
+        self.custom.delete(id)
     }
 
     fn sample_rate(&self) -> u32 {
         self.tts.sample_rate()
     }
 
-    fn phonemize(&mut self, text: &str, language: &str) -> Result<String> {
-        let (language, _) = Self::language_for(text, language)?;
-        self.phonemizer.g2p(text, language).map(strip_language_tags)
+    /// The chunks a synthesis of `text` speaks, cut by the same streamed
+    /// front end ([`blue_rs::stream_text_chunks`]): for a Hebrew text over
+    /// one G2P window, the whole-text G2P this used to run read some words
+    /// differently from what was then spoken.
+    fn phonemize_chunks(&mut self, text: &str, language: &str) -> Result<Vec<String>> {
+        let (_, code) = Self::language_for(text, language)?;
+        let max_ids = self.tts.max_chunk_tokens();
+        let mut chunks = Vec::new();
+        blue_rs::stream_text_chunks(&mut self.phonemizer, text, code, max_ids, |chunk| {
+            chunks.push(strip_language_tags(chunk));
+            Ok(())
+        })?;
+        Ok(chunks)
     }
 
+    /// Niqqud for the text as it is spoken: the release's text preparation
+    /// first (numbers, times, dates, units and the bot rules, as synthesis
+    /// runs it), then RenikudPlus. Vocalizing the raw text skipped that, so
+    /// the niqqud (and the IPA read from it) left out what the preparation
+    /// adds: `ב-14:30` came back as "בשתיים וחצי", while the audio says
+    /// "בשתיים וחצי אחר הצהריים".
     fn diacritize(&mut self, text: &str, stress: bool) -> Result<String> {
-        self.phonemizer.diacritize(text, stress)
+        let prepared = self.phonemizer.prepare(text, Language::Hebrew);
+        self.phonemizer.diacritize(&prepared, stress)
     }
 
     fn set_speakers(&mut self, speaker: u8, target_speaker: u8) {
@@ -207,32 +295,22 @@ impl Runtime for BlueRuntime {
         language: &str,
         speed: f64,
         steps: u32,
-        on_chunk: &mut dyn FnMut(&[f32], u32) -> Result<()>,
+        on_chunk: &mut ChunkCallback<'_>,
     ) -> Result<Vec<f32>> {
         let (_, language_code) = Self::language_for(text, language)?;
-        let voice = Self::normalize_voice(voice.unwrap_or(DEFAULT_BLUE_VOICE));
-        let style = self.styles.get(voice).ok_or_else(|| {
-            anyhow::anyhow!(
-                "unknown Blue voice `{voice}`; this bundle has {}",
-                BLUE_VOICES
-                    .iter()
-                    .map(|voice| voice.name)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })?;
+        let style = self.style(voice)?.clone();
         let sample_rate = self.tts.sample_rate();
-        self.tts.synthesize_text_streaming(
+        self.tts.synthesize_text_streaming_with_info(
             &mut self.phonemizer,
             text,
-            style,
+            &style,
             SynthesisOptions {
                 lang: language_code.to_owned(),
                 speed: effective_speed(speed, language_code),
                 total_step: effective_steps(steps),
                 ..SynthesisOptions::default()
             },
-            |chunk| on_chunk(chunk, sample_rate),
+            |chunk, info| on_chunk(chunk, sample_rate, &spoken(chunk, info, language_code)),
         )
     }
 
@@ -243,35 +321,35 @@ impl Runtime for BlueRuntime {
         language: &str,
         speed: f64,
         steps: u32,
-        on_chunk: &mut dyn FnMut(&[f32], u32) -> Result<()>,
+        on_chunk: &mut ChunkCallback<'_>,
     ) -> Result<Vec<f32>> {
         let (_, language_code) = Self::phoneme_language_for(phonemes, language)?;
-        let voice = Self::normalize_voice(voice.unwrap_or(DEFAULT_BLUE_VOICE));
-        let style = self.styles.get(voice).ok_or_else(|| {
-            anyhow::anyhow!(
-                "unknown Blue voice `{voice}`; this bundle has {}",
-                BLUE_VOICES
-                    .iter()
-                    .map(|voice| voice.name)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })?;
+        let style = self.style(voice)?.clone();
         let sample_rate = self.tts.sample_rate();
         // Streamed chunk by chunk like the text path, so the client hears the
         // start early, every frame stays small, and a cancel from the callback
         // stops the run at the next chunk instead of after the whole text.
-        self.tts.create_streaming(
+        self.tts.create_streaming_with_info(
             phonemes,
-            style,
+            &style,
             SynthesisOptions {
                 lang: language_code.to_owned(),
                 speed: effective_speed(speed, language_code),
                 total_step: effective_steps(steps),
                 ..SynthesisOptions::default()
             },
-            |chunk| on_chunk(chunk, sample_rate),
+            |chunk, info| on_chunk(chunk, sample_rate, &spoken(chunk, info, language_code)),
         )
+    }
+}
+
+/// What the callback is told about a chunk.
+fn spoken(samples: &[f32], info: &blue_rs::ChunkInfo, language: &str) -> SpokenChunk {
+    SpokenChunk {
+        phonemes: strip_language_tags(info.phonemes.clone()),
+        language: language.to_owned(),
+        duration: info.duration,
+        samples: samples.len(),
     }
 }
 

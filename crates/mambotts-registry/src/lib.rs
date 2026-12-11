@@ -551,6 +551,18 @@ const BLUE_OPTIONAL_FILES: &[OptionalFile] = &[OptionalFile {
     macos: false,
 }];
 
+/// The graph that turns a recording into a voice (voice cloning): BlueV3
+/// v3.0.1's `reference_encoder.onnx`, at the bundle's own revision. Speech
+/// never needs it, so it is not part of the bundle download; the app fetches
+/// it, resumable and verified like any file, the first time someone clones
+/// a voice.
+pub const BLUE_REFERENCE_ENCODER: ModelFile = blue_file!(
+    "reference_encoder.onnx",
+    "onnx/reference_encoder.onnx",
+    135_735_177,
+    "11c0ddffa7187dd01aebf2099e2da8d32d2176bcddfd4b3b42c1f55f7cc32812"
+);
+
 /// Where polyg2p's data sits inside the bundle directory.
 pub const BLUE_POLYG2P_DIR: &str = "polyg2p";
 

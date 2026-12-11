@@ -11,7 +11,8 @@ use super::{
     cancel::{SynthesisRegistry, SYNTHESIS_CANCELLED},
     dto::{
         DiacritizeResponse, LanguagesResponse, LoadModelRequest, PhonemeInventoryResponse,
-        PhonemizeRequest, PhonemizeResponse, SpeechRequest, SpeechResult, VoicesResponse,
+        CloneVoiceRequest, PhonemizeRequest, PhonemizeResponse, SpeechRequest, SpeechResult,
+        VoiceItem, VoicesResponse,
     },
     errors::{get_json, json_response, response_error},
     process::RunnerState,
@@ -32,6 +33,9 @@ pub async fn load_model_request(
         "renikud_path": request.renikud_path,
         "speaker": request.speaker.unwrap_or(0),
         "target_speaker": request.target_speaker.unwrap_or(0),
+        // Cloned voices live with the app's data, not in the bundle, so a
+        // model upgrade keeps them.
+        "voices_dir": custom_voices_dir(&app).unwrap_or_default(),
     });
 
     let response = client
@@ -89,6 +93,121 @@ pub async fn get_voices_request(
     )
     .await?;
     Ok(body.voices)
+}
+
+/// Where the app keeps voices cloned from recordings.
+fn custom_voices_dir(app: &tauri::AppHandle) -> Option<String> {
+    use tauri::Manager;
+    let dir = app.path().app_local_data_dir().ok()?.join("voices");
+    Some(dir.to_string_lossy().into_owned())
+}
+
+pub async fn get_voice_items_request(
+    app: tauri::AppHandle,
+    state: State<'_, RunnerState>,
+) -> Result<Vec<VoiceItem>, String> {
+    let (client, base_url) = runner_client(&app, &state)?;
+    let body = get_json::<VoicesResponse>(
+        &app,
+        &client,
+        &format!("{base_url}/v1/voices"),
+        "get_voices",
+        "voices",
+    )
+    .await?;
+    if !body.items.is_empty() {
+        return Ok(body.items);
+    }
+    Ok(body
+        .voices
+        .into_iter()
+        .map(|id| VoiceItem {
+            name: id.clone(),
+            id,
+            custom: false,
+        })
+        .collect())
+}
+
+pub async fn clone_voice_request(
+    app: tauri::AppHandle,
+    state: State<'_, RunnerState>,
+    request: CloneVoiceRequest,
+) -> Result<VoiceItem, String> {
+    let (audio, filename) = match (request.audio, request.path) {
+        (Some(audio), _) => (audio, request.filename.unwrap_or_else(|| "recording.wav".into())),
+        (None, Some(path)) => {
+            let audio = tokio::fs::read(&path)
+                .await
+                .map_err(|err| format!("could not read {path}: {err}"))?;
+            let name = std::path::Path::new(&path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (audio, name)
+        }
+        (None, None) => return Err("choose a recording to clone".into()),
+    };
+    let (client, base_url) = runner_client(&app, &state)?;
+    let response = client
+        .post(format!("{base_url}/v1/voices/clone"))
+        .query(&[("name", request.name.as_str()), ("filename", filename.as_str())])
+        .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+        .body(audio)
+        .send()
+        .await
+        .map_err(|err| format!("failed to send the recording: {err}"))?;
+    let body = json_response(response).await.map_err(|err| {
+        analytics::track_error(
+            &app,
+            analytics::events::ERROR_SYNTHESIS_FAILED,
+            err,
+            serde_json::json!({"operation": "clone_voice"}),
+        )
+    })?;
+    serde_json::from_value(body).map_err(|err| format!("invalid clone response: {err}"))
+}
+
+pub async fn rename_voice_request(
+    app: tauri::AppHandle,
+    state: State<'_, RunnerState>,
+    id: String,
+    name: String,
+) -> Result<VoiceItem, String> {
+    let (client, base_url) = runner_client(&app, &state)?;
+    let response = client
+        .patch(format!("{base_url}/v1/voices/{}", urlencode(&id)))
+        .json(&serde_json::json!({ "name": name }))
+        .send()
+        .await
+        .map_err(|err| format!("failed to rename the voice: {err}"))?;
+    let body = json_response(response).await?;
+    serde_json::from_value(body).map_err(|err| format!("invalid rename response: {err}"))
+}
+
+pub async fn delete_voice_request(
+    app: tauri::AppHandle,
+    state: State<'_, RunnerState>,
+    id: String,
+) -> Result<(), String> {
+    let (client, base_url) = runner_client(&app, &state)?;
+    let response = client
+        .delete(format!("{base_url}/v1/voices/{}", urlencode(&id)))
+        .send()
+        .await
+        .map_err(|err| format!("failed to delete the voice: {err}"))?;
+    json_response(response).await.map(|_| ())
+}
+
+/// A path segment with everything but unreserved characters escaped.
+fn urlencode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (byte as char).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
 }
 
 pub async fn phonemize_request(
@@ -181,6 +300,10 @@ pub async fn synthesize_request(
         "speed": request.speed.unwrap_or(0.0),
         // The Quality slider's step count; zero is the server's default, 8.
         "steps": request.steps.unwrap_or(0),
+        // The IPA each chunk was spoken as, for the studio's IPA panel.
+        "chunk_info": true,
+        // With the Niqqud & IPA switch on, the niqqud of the same take too.
+        "niqqud": request.niqqud.unwrap_or(false),
     });
     let props = || {
         serde_json::json!({
@@ -327,11 +450,22 @@ async fn stream_speech_response(
 
     // Chunks go to the webview as raw bytes over the channel rather than as
     // files beside the output, so nothing is left behind in the temp folder.
-    receive_speech_stream(response.bytes_stream(), Path::new(output_path), |chunk| {
-        on_chunk
-            .send(InvokeResponseBody::Raw(chunk))
-            .map_err(|err| format!("failed to deliver streamed audio chunk: {err}"))
-    })
+    // Chunk descriptions go over the same channel as JSON, so they arrive in
+    // order with the audio they describe.
+    receive_speech_stream(
+        response.bytes_stream(),
+        Path::new(output_path),
+        |chunk| {
+            on_chunk
+                .send(InvokeResponseBody::Raw(chunk))
+                .map_err(|err| format!("failed to deliver streamed audio chunk: {err}"))
+        },
+        |info| {
+            on_chunk
+                .send(InvokeResponseBody::Json(info))
+                .map_err(|err| format!("failed to deliver chunk info: {err}"))
+        },
+    )
     .await
     .map_err(|err| {
         analytics::track_error(app, analytics::events::ERROR_SYNTHESIS_FAILED, err, props)

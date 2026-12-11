@@ -25,18 +25,23 @@ export function WorkspaceHeader({ bundle, active }: { bundle: ModelBundle | null
   const modelVersion = bundle?.version.split("-").pop();
 
   return (
-    <header className="flex h-[88px] items-center justify-between">
+    <header className="flex h-14 items-center justify-between">
       <div className="flex items-center gap-6">
         <Brand />
         <MainNav active={active} />
       </div>
-      <div className="flex items-center gap-4">
-        <span className="text-[10px] font-medium tracking-widest text-secondary opacity-40 uppercase">
+      <div className="flex items-center gap-3">
+        <span className="tabular text-[12px] text-muted">
           {appVersion && `v${appVersion}`}
           {appVersion && modelVersion && " · "}
           {modelVersion && `model ${modelVersion}`}
         </span>
-        <Link to="/settings" className="flex h-8 w-8 items-center justify-center rounded-full border border-border/60 text-secondary transition-all hover:border-primary hover:text-primary">
+        <Link
+          to="/settings"
+          title="Settings"
+          aria-label="Settings"
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-secondary transition-colors hover:bg-accent hover:text-primary"
+        >
           <Settings className="h-4 w-4" />
         </Link>
       </div>
@@ -51,7 +56,7 @@ function MainNav({ active }: { active: Workspace }) {
   ] as const;
 
   return (
-    <nav className="inline-flex min-w-[220px] rounded-2xl border border-border/30 bg-white p-1.5 shadow-sm">
+    <nav className="flex items-center gap-1" aria-label="Workspace">
       {items.map((item) => {
         const Icon = item.icon;
         const isActive = active === item.id;
@@ -59,9 +64,10 @@ function MainNav({ active }: { active: Workspace }) {
           <Link
             key={item.id}
             to={item.to}
+            aria-current={isActive ? "page" : undefined}
             className={cn(
-              "flex h-10 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-[11px] font-black uppercase tracking-[0.16em] transition-all",
-              isActive ? "bg-primary text-white shadow-sm" : "text-secondary opacity-55 hover:text-primary hover:opacity-100",
+              "flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-colors",
+              isActive ? "bg-white text-primary shadow-sm ring-1 ring-border" : "text-secondary hover:bg-accent hover:text-primary",
             )}
           >
             <Icon className="h-4 w-4" />

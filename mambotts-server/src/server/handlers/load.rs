@@ -79,6 +79,15 @@ fn blue_load_params(
             renikud_path: renikud_path.into(),
             speaker: body.speaker,
             target_speaker: body.target_speaker,
+            voices_dir: Some(first_non_empty([
+                body.voices_dir,
+                env("MAMBOTTS_VOICES_DIR"),
+                crate::runtime::default_voices_dir()
+                    .map(|dir| dir.display().to_string())
+                    .unwrap_or_default(),
+            ]))
+            .filter(|dir| !dir.is_empty())
+            .map(Into::into),
         },
     })
 }

@@ -1,5 +1,7 @@
-import { ChevronRight, Gauge, Sparkles, UserRound } from "lucide-react";
+import { ChevronDown, Gauge, Sparkles, UserRound } from "lucide-react";
 import { CSSProperties } from "react";
+import type { VoiceItem } from "../../lib/types";
+import { selectClass } from "../../components/ui";
 
 // Decoration only. The bundle decides which voices exist, so anything not
 // listed here still renders from its own name rather than disappearing.
@@ -51,13 +53,18 @@ export function clampSteps(value: unknown): number {
   return Math.min(STEPS_MAX, Math.max(STEPS_MIN, steps));
 }
 
-/// The two choices that decide how a take sounds. They sit with the text and
+/** The name a voice is shown with. */
+export function voiceLabel(voice: VoiceItem): string {
+  return voice.custom ? voice.name : voiceLabels[voice.id] ?? voice.name;
+}
+
+/// The three choices that decide how a take sounds. They sit with the text and
 /// the Generate button because they get changed between takes, unlike the
 /// language and Hebrew context, which are set once and left alone.
 export function GenerationControls({
   busy,
   blueVoice,
-  blueVoiceIds,
+  voiceItems,
   speed: chosenSpeed,
   steps,
   setBlueVoice,
@@ -66,7 +73,7 @@ export function GenerationControls({
 }: {
   busy: boolean;
   blueVoice: string;
-  blueVoiceIds: string[];
+  voiceItems: VoiceItem[];
   speed: number | null;
   steps: number;
   setBlueVoice: (voice: string) => void;
@@ -76,33 +83,48 @@ export function GenerationControls({
   const speed = chosenSpeed ?? SPEED_DEFAULT;
   const speedFill = ((speed - SPEED_MIN) / (SPEED_MAX - SPEED_MIN)) * 100;
   const stepsFill = ((steps - STEPS_MIN) / (STEPS_MAX - STEPS_MIN)) * 100;
-  const selectClass =
-    "h-10 w-full appearance-none rounded-lg border border-border/40 bg-white pl-9 pr-9 text-xs font-bold tracking-tight text-primary outline-none transition-all hover:border-border focus:border-primary focus:ring-4 focus:ring-primary/5 disabled:cursor-not-allowed disabled:opacity-50";
+  const bundled = voiceItems.filter((voice) => !voice.custom);
+  const cloned = voiceItems.filter((voice) => voice.custom);
+  const pill = "flex h-9 items-center gap-2.5 rounded-lg border border-border bg-white px-3";
+  const value = "shrink-0 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-primary transition-colors hover:bg-accent disabled:cursor-not-allowed";
 
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
+    <div className="grid gap-2 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,1fr)]">
       <label className="relative block">
         <span className="sr-only">Voice</span>
-        <UserRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-secondary opacity-40" />
+        <UserRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
         <select
           value={blueVoice}
           onChange={(event) => setBlueVoice(event.currentTarget.value)}
-          disabled={busy || blueVoiceIds.length === 0}
+          disabled={busy || voiceItems.length === 0}
           aria-label="Voice"
-          className={selectClass}
+          className={`${selectClass} pl-9`}
         >
-          {blueVoiceIds.length === 0 && <option value="">Loading voices…</option>}
-          {blueVoiceIds.map((voice) => (
-            <option key={voice} value={voice}>
-              {voiceLabels[voice] ?? voice}
-            </option>
-          ))}
+          {voiceItems.length === 0 && <option value="">Loading voices…</option>}
+          {cloned.length > 0 ? (
+            <>
+              <optgroup label="Your voices">
+                {cloned.map((voice) => (
+                  <option key={voice.id} value={voice.id}>{voiceLabel(voice)}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Built-in voices">
+                {bundled.map((voice) => (
+                  <option key={voice.id} value={voice.id}>{voiceLabel(voice)}</option>
+                ))}
+              </optgroup>
+            </>
+          ) : (
+            bundled.map((voice) => (
+              <option key={voice.id} value={voice.id}>{voiceLabel(voice)}</option>
+            ))
+          )}
         </select>
-        <ChevronRight className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rotate-90 opacity-30" />
+        <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
       </label>
 
-      <div className="flex h-10 items-center gap-3 rounded-lg border border-border/40 bg-white px-3" title="Quality: more steps sound cleaner and take longer">
-        <Sparkles className="h-4 w-4 shrink-0 text-secondary opacity-40" />
+      <div className={pill} title="Quality: more steps sound cleaner and take longer">
+        <Sparkles className="h-4 w-4 shrink-0 text-muted" />
         <input
           type="range"
           min={STEPS_MIN}
@@ -124,14 +146,14 @@ export function GenerationControls({
           title={`${steps} steps · reset to ${STEPS_DEFAULT}`}
           aria-hidden="true"
           tabIndex={-1}
-          className="w-11 shrink-0 rounded-md bg-background px-2 py-1 text-center text-[11px] font-bold text-primary transition-colors hover:bg-accent disabled:cursor-not-allowed"
+          className={`${value} w-10 text-center`}
         >
           {qualityLabel(steps)}
         </button>
       </div>
 
-      <div className="flex h-10 items-center gap-3 rounded-lg border border-border/40 bg-white px-3">
-        <Gauge className="h-4 w-4 shrink-0 text-secondary opacity-40" />
+      <div className={pill} title="Speed">
+        <Gauge className="h-4 w-4 shrink-0 text-muted" />
         {/* The engine re-paces the speech as it generates rather than stretching
             the finished audio, so pitch holds at either end of the range. */}
         <input
@@ -146,13 +168,7 @@ export function GenerationControls({
           className="speed-range min-w-0 flex-1"
           style={{ "--speed-fill": `${speedFill}%` } as CSSProperties}
         />
-        <button
-          type="button"
-          onClick={() => setSpeed(null)}
-          disabled={busy}
-          title="Reset to the natural speed (1.00×)"
-          className="shrink-0 rounded-md bg-background px-2 py-1 text-[11px] font-bold tabular-nums text-primary transition-colors hover:bg-accent disabled:cursor-not-allowed"
-        >
+        <button type="button" onClick={() => setSpeed(null)} disabled={busy} title="Reset to the natural speed (1.00×)" className={`${value} tabular`}>
           {speed.toFixed(2)}×
         </button>
       </div>

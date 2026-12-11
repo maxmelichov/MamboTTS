@@ -30,6 +30,30 @@ pub struct LanguagesResponse {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct VoicesResponse {
     pub voices: Vec<String>,
+    /// The voices with their names; servers before voice cloning leave it out.
+    #[serde(default)]
+    pub items: Vec<VoiceItem>,
+}
+
+/// A voice the server can speak: one of the bundle's, or one cloned from a
+/// recording (`custom`).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct VoiceItem {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub custom: bool,
+}
+
+/// A voice to make from a recording: a file on disk (`path`), or the bytes
+/// the webview recorded (`audio`, a WAV).
+#[derive(Debug, Deserialize)]
+pub struct CloneVoiceRequest {
+    pub name: String,
+    pub path: Option<String>,
+    pub audio: Option<Vec<u8>>,
+    /// The recording's file name, as a hint to its format.
+    pub filename: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -57,6 +81,8 @@ pub struct SpeechRequest {
     /// The Quality slider's flow-matching steps (bluetts.com's 5 to 16).
     /// Unset is the server's default, 8.
     pub steps: Option<u32>,
+    /// Also return the niqqud of the (Hebrew) input with the take.
+    pub niqqud: Option<bool>,
     /// Chosen by the webview so it can cancel this synthesis by name.
     pub synthesis_id: Option<String>,
 }

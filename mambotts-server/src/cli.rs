@@ -39,6 +39,10 @@ enum Command {
         /// one that cannot be read that way is reported and skipped.
         #[arg(long)]
         lexicon: Option<PathBuf>,
+        /// Where voices cloned from recordings are kept (also
+        /// `MAMBOTTS_VOICES_DIR`); without it they last until the server stops.
+        #[arg(long)]
+        voices_dir: Option<PathBuf>,
         #[arg(long, default_value_t = true, action = ArgAction::Set)]
         exit_with_parent: bool,
     },
@@ -52,8 +56,13 @@ pub async fn run() -> Result<()> {
             model_dir,
             renikud,
             lexicon,
+            voices_dir,
             exit_with_parent,
         } => {
+            if let Some(dir) = &voices_dir {
+                // Loads that name no directory (the desktop's do) use this one.
+                crate::runtime::set_default_voices_dir(dir.clone());
+            }
             if exit_with_parent {
                 tokio::spawn(watch_parent());
             }
@@ -76,6 +85,8 @@ pub async fn run() -> Result<()> {
                             renikud_path,
                             speaker: 0,
                             target_speaker: 0,
+                            voices_dir: voices_dir
+                                .or_else(|| std::env::var_os("MAMBOTTS_VOICES_DIR").map(Into::into)),
                         },
                     })
                     .await?;

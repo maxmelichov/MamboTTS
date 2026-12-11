@@ -22,6 +22,7 @@ macro_rules! regex {
 
 pub mod bot;
 mod chunking;
+pub mod clone;
 pub mod handling;
 pub mod hebrew_numbers;
 mod ipa;
@@ -521,7 +522,7 @@ impl BlueTts {
         opts: SynthesisOptions,
         seed: u64,
     ) -> Result<Vec<f32>> {
-        self.create_seeded_streaming(phonemes, style, opts, seed, |_| Ok(()))
+        self.create_seeded_streaming(phonemes, style, opts, seed, |_, _| Ok(()))
     }
 
     /// Phoneme-level synthesis that hands each chunk to `on_chunk` as soon as
@@ -538,6 +539,23 @@ impl BlueTts {
     where
         F: FnMut(&[f32]) -> Result<()>,
     {
+        let mut on_chunk = on_chunk;
+        self.create_seeded_streaming(phonemes, style, opts, SEED, |samples, _| on_chunk(samples))
+    }
+
+    /// [`Self::create_streaming`], with what each chunk was ([`ChunkInfo`]:
+    /// the phonemes the graphs read, its duration and length) next to its
+    /// samples, so a caller can show the IPA that was actually spoken.
+    pub fn create_streaming_with_info<F>(
+        &mut self,
+        phonemes: &str,
+        style: &VoiceStyle,
+        opts: SynthesisOptions,
+        on_chunk: F,
+    ) -> Result<Vec<f32>>
+    where
+        F: FnMut(&[f32], &ChunkInfo) -> Result<()>,
+    {
         self.create_seeded_streaming(phonemes, style, opts, SEED, on_chunk)
     }
 
@@ -553,7 +571,7 @@ impl BlueTts {
         on_chunk: F,
     ) -> Result<Vec<f32>>
     where
-        F: FnMut(&[f32]) -> Result<()>,
+        F: FnMut(&[f32], &ChunkInfo) -> Result<()>,
     {
         let opts = canonical_options(opts)?;
         let phonemes = strip_lang_tags(phonemes);
@@ -576,6 +594,12 @@ impl BlueTts {
     /// The ids a chunk of phonemes is fed to the graphs as.
     pub fn token_ids(&self, phonemes: &str, lang: &str) -> Result<Vec<i64>> {
         token_ids(&self.tokenizer, phonemes, lang)
+    }
+
+    /// Ids one chunk may hold, language tags included (`tts.json`
+    /// `blue_release.inference.max_chunk_tokens`).
+    pub fn max_chunk_tokens(&self) -> usize {
+        self.release.max_chunk_tokens
     }
 
     /// What each chunk of the last run was.
@@ -614,6 +638,26 @@ impl BlueTts {
     where
         F: FnMut(&[f32]) -> Result<()>,
     {
+        let mut on_chunk = on_chunk;
+        self.synthesize_text_streaming_with_info(phonemizer, text, style, opts, |samples, _| {
+            on_chunk(samples)
+        })
+    }
+
+    /// [`Self::synthesize_text_streaming`], with what each chunk was
+    /// ([`ChunkInfo`]: the phonemes the graphs read, its duration and
+    /// length) next to its samples.
+    pub fn synthesize_text_streaming_with_info<F>(
+        &mut self,
+        phonemizer: &mut Phonemizer,
+        text: &str,
+        style: &VoiceStyle,
+        opts: SynthesisOptions,
+        on_chunk: F,
+    ) -> Result<Vec<f32>>
+    where
+        F: FnMut(&[f32], &ChunkInfo) -> Result<()>,
+    {
         let opts = canonical_options(opts)?;
         // Each chunk is spoken as soon as it is cut, so the first one plays
         // while the rest of a long Hebrew text is still in the G2P.
@@ -637,7 +681,7 @@ impl BlueTts {
         mut on_chunk: F,
     ) -> Result<Vec<f32>>
     where
-        F: FnMut(&[f32]) -> Result<()>,
+        F: FnMut(&[f32], &ChunkInfo) -> Result<()>,
     {
         let mut speech = self.start_speech(style, opts)?;
         for chunk in chunks {
@@ -673,7 +717,7 @@ impl BlueTts {
         on_chunk: &mut F,
     ) -> Result<()>
     where
-        F: FnMut(&[f32]) -> Result<()>,
+        F: FnMut(&[f32], &ChunkInfo) -> Result<()>,
     {
         speech.ledger.expect(1);
         let mut piece = Vec::new();
@@ -684,7 +728,8 @@ impl BlueTts {
         let spoken = self.synthesize_chunk(chunk, style, opts, seed)?;
         speech.ledger.spoken_chunk(spoken.requested_samples, spoken.samples.len());
         piece.extend(spoken.samples);
-        on_chunk(&piece)?;
+        let info = self.last_chunks.last().cloned().context("a spoken chunk has its info")?;
+        on_chunk(&piece, &info)?;
         speech.audio.extend(piece);
         Ok(())
     }

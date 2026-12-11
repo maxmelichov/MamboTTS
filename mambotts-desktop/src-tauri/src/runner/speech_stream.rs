@@ -20,20 +20,23 @@ const MAX_FRAME_BYTES: usize = 128 * 1024 * 1024;
 
 /// Read frames until the finished recording is complete.
 ///
-/// Every playable chunk goes to `on_chunk` as it arrives. Returns how many
-/// chunks were delivered. The output file only survives a stream that ends
+/// Every playable chunk goes to `on_chunk` as it arrives, and what a chunk
+/// was (the JSON of a kind 5 frame, sent before its audio) to `on_info`.
+/// Returns how many chunks were delivered. The output file only survives a stream that ends
 /// with the final frame; if this returns an error or the future is dropped,
 /// whatever part of it was written is deleted.
-pub async fn receive_speech_stream<S, B, E, F>(
+pub async fn receive_speech_stream<S, B, E, F, I>(
     mut stream: S,
     output_path: &Path,
     mut on_chunk: F,
+    mut on_info: I,
 ) -> Result<usize, String>
 where
     S: Stream<Item = Result<B, E>> + Unpin,
     B: AsRef<[u8]>,
     E: Display,
     F: FnMut(Vec<u8>) -> Result<(), String>,
+    I: FnMut(String) -> Result<(), String>,
 {
     let mut output = PendingOutput::new(output_path);
     let mut pending = Vec::<u8>::new();
@@ -71,6 +74,7 @@ where
                     complete = kind == 2;
                 }
                 3 => return Err(String::from_utf8_lossy(&payload).into_owned()),
+                5 | 6 => on_info(String::from_utf8_lossy(&payload).into_owned())?,
                 _ => return Err("received an unknown speech stream frame".to_string()),
             }
         }
@@ -211,6 +215,7 @@ mod tests {
             frames(vec![
                 head.to_vec(),
                 tail.to_vec(),
+                frame(5, br#"{"index":1}"#),
                 frame(1, b"chunk-b"),
                 frame(4, b"final-"),
                 frame(2, b"wav"),
@@ -220,6 +225,7 @@ mod tests {
                 delivered.push(chunk);
                 Ok(())
             },
+            |_| Ok(()),
         )
         .await
         .unwrap();
@@ -242,6 +248,7 @@ mod tests {
             ]),
             &output,
             |_| Ok(()),
+            |_| Ok(()),
         )
         .await
         .unwrap_err();
@@ -257,6 +264,7 @@ mod tests {
         let err = receive_speech_stream(
             frames(vec![frame(1, b"chunk"), frame(4, b"partial")]),
             &output,
+            |_| Ok(()),
             |_| Ok(()),
         )
         .await
@@ -278,6 +286,7 @@ mod tests {
             ]),
             &output,
             |_| Err("webview went away".to_string()),
+            |_| Ok(()),
         )
         .await
         .unwrap_err();
@@ -297,7 +306,7 @@ mod tests {
             Ok(frame(4, b"partial")),
         ])
         .chain(stream::pending());
-        let read = receive_speech_stream(items, &output, |_| Ok(()));
+        let read = receive_speech_stream(items, &output, |_| Ok(()), |_| Ok(()));
         let outcome = tokio::time::timeout(Duration::from_millis(100), read).await;
 
         assert!(
@@ -323,7 +332,7 @@ mod tests {
         let chunks = receive_speech_stream(response.bytes_stream(), &output, |chunk| {
             sizes.push(chunk.len());
             Ok(())
-        })
+        }, |_| Ok(()))
         .await
         .unwrap();
 
@@ -357,7 +366,7 @@ mod tests {
                 received += 1;
                 let _ = first_chunk.send(());
                 Ok(())
-            })
+            }, |_| Ok(()))
             .await;
             (outcome, received)
         });

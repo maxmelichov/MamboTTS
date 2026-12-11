@@ -1,7 +1,8 @@
 use anyhow::Result;
 use axum::{
     Router,
-    routing::{get, post},
+    extract::DefaultBodyLimit,
+    routing::{get, patch, post},
 };
 use tokio::net::TcpListener;
 
@@ -43,6 +44,14 @@ fn router(server: SharedServer) -> Router {
         .route("/skill", get(handlers::skill_handler))
         .route("/v1/languages", get(handlers::languages))
         .route("/v1/voices", get(handlers::voices))
+        .route(
+            "/v1/voices/clone",
+            post(handlers::clone_voice).layer(DefaultBodyLimit::max(handlers::MAX_CLONE_BYTES)),
+        )
+        .route(
+            "/v1/voices/{id}",
+            patch(handlers::rename_voice).delete(handlers::delete_voice),
+        )
         .route(
             "/v1/models",
             get(handlers::models).delete(handlers::model_unload),

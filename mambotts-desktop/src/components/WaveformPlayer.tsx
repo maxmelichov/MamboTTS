@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
-import { ChevronRight, Download, Pause, Play } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, Download, Pause, Play } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { Button, Card } from "./ui";
 import { sharedAudioContext } from "../lib/audioContext";
 import {
@@ -15,6 +15,28 @@ import {
 import { motion } from "framer-motion";
 
 const END_EPSILON = 0.02;
+const BAR_COUNT = 72;
+
+/** The take's real loudness envelope: the peak of each slice of the timeline, as bar heights in percent. */
+function peaks(buffers: AudioBuffer[], count: number): number[] {
+  const total = buffers.reduce((sum, buffer) => sum + buffer.length, 0);
+  if (total === 0) return Array.from({ length: count }, () => 8);
+  const out = new Array<number>(count).fill(0);
+  let offset = 0;
+  for (const buffer of buffers) {
+    const data = buffer.getChannelData(0);
+    // A stride keeps this cheap on long takes; peaks survive the sampling well enough.
+    const stride = Math.max(1, Math.floor(data.length / 4000));
+    for (let i = 0; i < data.length; i += stride) {
+      const bar = Math.min(count - 1, Math.floor(((offset + i) / total) * count));
+      const value = Math.abs(data[i]);
+      if (value > out[bar]) out[bar] = value;
+    }
+    offset += buffer.length;
+  }
+  const max = Math.max(...out, 1e-4);
+  return out.map((value) => 8 + Math.sqrt(value / max) * 92);
+}
 
 /**
  * A single Web Audio transport that owns the whole timeline. Streamed WAV
@@ -38,6 +60,10 @@ export function WaveformPlayer({
   complete = false,
   autoPlayOnce = false,
   onAutoPlayConsumed,
+  onTimeUpdate,
+  controlRef,
+  title = "Last take",
+  subtitle,
 }: {
   sources: string[];
   sessionKey: number;
@@ -48,6 +74,12 @@ export function WaveformPlayer({
   complete?: boolean;
   autoPlayOnce?: boolean;
   onAutoPlayConsumed?: () => void;
+  /** The playhead, in seconds, as it moves (playing, seeking, a new take). */
+  onTimeUpdate?: (seconds: number) => void;
+  /** Lets a caller play from a point of the timeline (the IPA panel's chunks). */
+  controlRef?: MutableRefObject<{ seek: (seconds: number) => void } | null>;
+  title?: string;
+  subtitle?: string;
 }) {
   const waveformRef = useRef<HTMLDivElement>(null);
   const contextRef = useRef<AudioContext | null>(null);
@@ -73,8 +105,15 @@ export function WaveformPlayer({
   const dragResumeRef = useRef(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
+  const [currentTime, setCurrentTimeState] = useState(0);
+  const onTimeUpdateRef = useRef(onTimeUpdate);
+  onTimeUpdateRef.current = onTimeUpdate;
+  const setCurrentTime = useCallback((seconds: number) => {
+    setCurrentTimeState(seconds);
+    onTimeUpdateRef.current?.(seconds);
+  }, []);
   const [duration, setDuration] = useState(0);
+  const [barHeights, setBars] = useState<number[] | null>(null);
   const [progress, setProgress] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -164,7 +203,7 @@ export function WaveformPlayer({
       return;
     }
     rafRef.current = requestAnimationFrame(tick);
-  }, [computeCurrentTime]);
+  }, [computeCurrentTime, setCurrentTime]);
 
   const startTicking = useCallback(() => {
     cancelAnimationFrame(rafRef.current);
@@ -226,6 +265,7 @@ export function WaveformPlayer({
         totalRef.current = segmentStart + buffer.duration;
         decodedCountRef.current = index + 1;
         setDuration(totalRef.current);
+        setBars(peaks(buffersRef.current, BAR_COUNT));
         onSourcesDecodedRef.current?.(decodedCountRef.current);
 
         if (playingRef.current && sessionRef.current) scheduleBuffer(index);
@@ -262,6 +302,7 @@ export function WaveformPlayer({
       setCurrentTime(0);
       setProgress(0);
       setDuration(0);
+      setBars(null);
     }
 
     if (sources.length > decodedCountRef.current) void decodeSources();
@@ -275,6 +316,19 @@ export function WaveformPlayer({
     // The context is shared and was unlocked by a click; keep it for the next take.
     contextRef.current = null;
   }, [stopNodes]);
+
+  if (controlRef) {
+    controlRef.current = {
+      seek: (seconds: number) => {
+        if (totalRef.current <= 0) return;
+        const target = Math.min(Math.max(seconds, 0), totalRef.current);
+        pausedOffsetRef.current = target;
+        setCurrentTime(target);
+        setProgress(totalRef.current > 0 ? target / totalRef.current : 0);
+        void play(target);
+      },
+    };
+  }
 
   const hasAudio = duration > 0 || sources.length > 0;
 
@@ -298,7 +352,7 @@ export function WaveformPlayer({
     setCurrentTime(nextTime);
     setProgress(nextProgress);
     return nextTime;
-  }, []);
+  }, [setCurrentTime]);
 
   const handlePointerDown = (e: React.PointerEvent) => {
     if (!hasAudio) return;
@@ -372,22 +426,24 @@ export function WaveformPlayer({
     return `${mins}:${secs.toString().padStart(2, "0")}`;
   };
 
-  const bars = useMemo(() => Array.from({ length: 50 }, () => 20 + Math.random() * 60), []);
+  // Until the first chunk is decoded, a flat line where the waveform will be.
+  const bars = useMemo(() => barHeights ?? Array.from({ length: BAR_COUNT }, () => 8), [barHeights]);
 
   return (
-    <Card className="group flex flex-col gap-5 border-none bg-white p-5 shadow-2xl transition-all hover:shadow-3xl sm:flex-row sm:items-center sm:gap-8">
-      <div className="flex items-center gap-4">
+    <Card className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:gap-6">
+      <div className="flex items-center gap-3">
         <button
           type="button"
           onClick={togglePlay}
           disabled={!hasAudio}
-          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-white transition-all hover:scale-105 active:scale-95 shadow-lg shadow-primary/10 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+          aria-label={isPlaying ? "Pause" : "Play"}
+          className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary text-white transition-transform hover:scale-[1.04] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {isPlaying ? <Pause className="h-5 w-5 fill-current" /> : <Play className="h-5 w-5 fill-current ml-0.5" />}
+          {isPlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="ml-0.5 h-4 w-4 fill-current" />}
         </button>
         <div className="min-w-0">
-          <p className="text-sm font-bold tracking-tight text-primary">Preview</p>
-          <p className="truncate text-[10px] font-bold uppercase tracking-widest text-secondary opacity-30">{filename}</p>
+          <p className="text-[14px] font-semibold text-primary">{title}</p>
+          <p className="max-w-[220px] truncate text-[12px] text-muted" title={filename}>{subtitle ?? (complete ? "Ready to save" : "Generating…")}</p>
         </div>
       </div>
 
@@ -416,14 +472,14 @@ export function WaveformPlayer({
             />
           ))}
         </div>
-        <div className="flex justify-between font-mono text-[9px] font-bold uppercase tracking-widest text-secondary opacity-30">
+        <div className="tabular flex justify-between text-[11.5px] text-muted">
           <span>{formatTime(currentTime)}</span>
           <span>{formatTime(duration)}</span>
         </div>
       </div>
 
       {downloadPath && (
-      <div className="flex shrink-0 items-center gap-2 border-l border-border/10 pl-6">
+      <div className="flex shrink-0 items-center gap-2 sm:border-l sm:border-border sm:pl-5">
         <label className="relative block">
           <span className="sr-only">Saved file size</span>
           <select
@@ -435,7 +491,7 @@ export function WaveformPlayer({
             }}
             disabled={downloading}
             title={`Saved as ${exportQualityOption(exportQuality).format}, about ${exportQualityOption(exportQuality).perMinute.replace("~", "")}`}
-            className="h-10 cursor-pointer appearance-none rounded-lg border border-border/40 bg-white pl-3 pr-8 text-xs font-bold tracking-tight text-primary outline-none transition-all hover:border-border focus:border-primary focus:ring-4 focus:ring-primary/5 disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-9 cursor-pointer appearance-none rounded-lg border border-border bg-white pl-3 pr-8 text-[13px] text-primary outline-none transition-colors hover:border-muted/60 focus-visible:border-primary disabled:cursor-not-allowed disabled:opacity-50"
           >
             {exportQualityOptions.map((option) => (
               <option key={option.id} value={option.id} title={`${option.format}, ${option.perMinute}`}>
@@ -443,13 +499,13 @@ export function WaveformPlayer({
               </option>
             ))}
           </select>
-          <ChevronRight className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 rotate-90 opacity-30" />
+          <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
         </label>
         <Button
           variant="outline"
           onClick={downloadAudio}
           disabled={downloading}
-          className="h-10 w-10 p-0 rounded-full transition-transform hover:scale-110 active:scale-90"
+          className="h-9 w-9 p-0"
           title={`Save audio (${exportQualityOption(exportQuality).format})`}
         >
           <Download className="h-4 w-4" />
@@ -458,7 +514,7 @@ export function WaveformPlayer({
       )}
 
       {(savedPath || downloadError || playbackError) && (
-        <div className="basis-full rounded-xl border border-border/40 bg-background/40 p-3 text-xs">
+        <div className="basis-full rounded-lg border border-border bg-background/60 p-3 text-[12.5px]">
           {playbackError ? (
             <p className="font-medium text-red-800">{playbackError}</p>
           ) : downloadError ? (
