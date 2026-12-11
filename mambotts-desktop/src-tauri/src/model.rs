@@ -691,17 +691,20 @@ pub(crate) async fn download_bundle_in(
 }
 
 fn models_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    // The Store build keeps them where Explorer can see them; see `packaged`.
+    Ok(data_root(app)?.join("models"))
+}
+
+/// Where the app keeps what it downloads or makes (`models/`, the cloned
+/// `voices/`): the app's local data folder, or, in the Store build, the
+/// package's `LocalState`, which Explorer sees too; see `packaged`.
+pub(crate) fn data_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     #[cfg(feature = "store")]
     if let Some(dir) = crate::packaged::local_state_dir(app) {
-        return Ok(dir.join("models"));
+        return Ok(dir);
     }
-    let dir = app
-        .path()
+    app.path()
         .app_local_data_dir()
-        .map_err(|err| format!("failed to resolve app data dir: {err}"))?
-        .join("models");
-    Ok(dir)
+        .map_err(|err| format!("failed to resolve app data dir: {err}"))
 }
 
 pub(crate) fn emit_progress(app: &tauri::AppHandle, payload: ModelDownloadProgress) {

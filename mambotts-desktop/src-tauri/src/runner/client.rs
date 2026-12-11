@@ -97,8 +97,7 @@ pub async fn get_voices_request(
 
 /// Where the app keeps voices cloned from recordings.
 fn custom_voices_dir(app: &tauri::AppHandle) -> Option<String> {
-    use tauri::Manager;
-    let dir = app.path().app_local_data_dir().ok()?.join("voices");
+    let dir = crate::model::data_root(app).ok()?.join("voices");
     Some(dir.to_string_lossy().into_owned())
 }
 

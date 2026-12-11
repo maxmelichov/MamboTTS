@@ -302,7 +302,11 @@ actually runs with package identity.
   The `store` build therefore keeps the models in the package's own
   `LocalState` folder, which is not redirected:
   `%LOCALAPPDATA%\Packages\<family name>\LocalState\models`
-  (`mambotts-desktop/src-tauri/src/packaged.rs`). It also adds a runtime
+  (`mambotts-desktop/src-tauri/src/packaged.rs`). Everything the app
+  downloads or makes goes through the same root (`model::data_root`): the
+  bundle, the optional int8 graph, voice cloning's `reference_encoder.onnx`
+  (in the bundle folder) and the cloned voices (`LocalState\voices`), so the
+  Store keeps all of them across updates. It also adds a runtime
   opener grant for that exact folder, because `capabilities/default.json`
   only allows `$APPLOCALDATA/models`. Settings (`settings.json`) and the
   WebView2 profile stay virtualized. Nothing outside the app reads them, and
