@@ -113,7 +113,7 @@ Check these:
       goes with it.
 
 To repack after a code change, pass a higher fourth version part, for example
-`-Version 1.4.2.1`. The install then upgrades in place and keeps the
+`-Version 1.5.0.1`. The install then upgrades in place and keeps the
 downloaded models. Repacking the same version means uninstalling first, and
 the script warns before it does that. `-SkipBuild` repacks without
 recompiling.
