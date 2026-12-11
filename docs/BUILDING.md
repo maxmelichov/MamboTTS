@@ -162,6 +162,10 @@ rm -f mambotts-desktop/src-tauri/binaries/mambotts-server-x86_64-unknown-linux-g
 
 ## Windows on x86_64
 
+The Microsoft Store build (an MSIX package, signed by the Store so Smart App
+Control accepts it) has its own script and walkthrough:
+[windows-store.md](windows-store.md).
+
 ### Prerequisites
 
 Beyond the shared list, a Windows machine needs:

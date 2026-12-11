@@ -1,0 +1,7 @@
+{
+  "_comment": "Package identity for the MSIX. These defaults only work for a self-signed local test (build-msix.ps1 -SelfSign). For the Store, replace all four with the values Partner Center shows under Product identity; see docs/windows-store.md.",
+  "identityName": "MamboTTS.LocalTest",
+  "publisher": "CN=MamboTTS Local Test",
+  "publisherDisplayName": "MamboTTS Local Test",
+  "displayName": "MamboTTS"
+}
