@@ -1038,7 +1038,8 @@ pub fn normalize_after(text: &str, lang: &str) -> String {
 /// "IT" and "AM" after a number, acronyms said as words, and the letters of
 /// a Russian code ("<en>A B</en>"). A sentence written in capitals
 /// (`is_caps_text`) is left alone. English letter names are forced by
-/// joining the letters with "-" ("G-P-U").
+/// joining the letters with "-" ("G-P-U"). In Hebrew a lone capital "A"/"I"
+/// is the letter ("Ay"/"Eye") unless a Latin word of 2+ letters follows.
 pub fn spell_acronyms(text: &str, lang: &str) -> String {
     let lang = crate::handling::canonical_lang(lang);
     let lang = lang.as_str();
@@ -1097,6 +1098,24 @@ fn acronym_piece(t: &str, lang: &str) -> String {
 }
 
 fn acronym_sentence(s: &str, lang: &str, english: bool) -> String {
+    let s = acronym_tokens(s, lang, english);
+    if lang != "he" {
+        return s;
+    }
+    // A lone capital "A"/"I" in Hebrew text is the letter: English polyg2p
+    // reads them as the article ɐ and the unstressed pronoun aɪ (every other
+    // single capital already gets its stressed letter name). Not before a
+    // Latin word of 2+ letters ("A Tale", "I love you" stay English).
+    let lone = fregex!(concat!(
+        r"(?<![\p{L}\p{N}_])(?<![\p{L}\p{N}][.'’])(?<![A-Za-z0-9\x{400}-\x{4FF}]-)",
+        r"([AI])",
+        r"(?![\p{L}\p{N}_])(?![.'’][\p{L}\p{N}])(?!-[A-Za-z0-9])",
+        r"(?![ \t]+[A-Za-z]{2})"
+    ));
+    freplace_all(lone, &s, |c| if &c[1] == "A" { "Ay" } else { "Eye" }.to_owned())
+}
+
+fn acronym_tokens(s: &str, lang: &str, english: bool) -> String {
     let caps_text = is_caps_text(s);
     let token = fregex!(concat!(
         r"(?<![\p{L}\p{N}_])(?<![\p{L}\p{N}][.'’])(?<![A-Za-z0-9\x{400}-\x{4FF}]-)",
